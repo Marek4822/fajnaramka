@@ -76,6 +76,9 @@ Restart the app, then turn the plugin on under Plugins. The settings form is mad
 | `eink/net.py` | `get_json()` and `download()` with timeouts and safe error messages. |
 | `PluginError` | Raise it to show a message to the user as it is. |
 | `settings` | `select`, `toggle`, `slider`, `hours`, `text` from `eink/fields.py`. Read them with `self.options`. |
+| `next_refresh(rendered)` | When to render again, if the plugin knows better than the user's setting. See `plugins/clock`. |
+| `self.dither(photo)` | Puts a photo inside a `"graphic"` plugin. |
+| `eink/draw.py` | Fonts, text that fits, and cards for the light style. |
 | `self.caption` | Text under the picture on the website. |
 | `self.state` | Saved values: `self.state.get("x")`, `self.state.update(x=1)`. |
 | `self.data_dir` | A folder for the plugin's files. |

@@ -76,31 +76,60 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
   }));
 }
 
-// One track with two handles, in half hours.
+// Any number of tracks with two handles each, in half hours.
 function hoursField(id, field, value, onChange) {
   const time = (h) => `${String(Math.floor(h)).padStart(2, "0")}:${h % 1 ? "30" : "00"}`;
-  const handle = (name, start) => {
-    const input = el("input", { type: "range", min: 0, max: 24, step: 0.5, ariaLabel: name });
-    input.value = start;
-    return input;
+  const list = el("div", { className: "ranges" });
+  const add = el("button", { type: "button", textContent: "Add more hours" });
+  let ranges = value;
+
+  const save = async () => {
+    const saved = await onChange(field.key, ranges);
+    if (saved) { ranges = saved[field.key]; draw(); }      // overlapping ones come back joined
   };
-  const from = handle("From", value[0]), to = handle("To", value[1]);
-  const output = el("output");
-  const track = el("div", { className: "two-handles" }, from, to);
-  const draw = () => {
-    output.textContent = `${time(+from.value)} - ${time(+to.value)}`;
-    from.ariaValueText = time(+from.value);
-    to.ariaValueText = time(+to.value);
-    track.style.setProperty("--from", from.value / 24);
-    track.style.setProperty("--to", to.value / 24);
-    from.style.zIndex = from.value > 12 ? 2 : 1;     // keeps both reachable when they meet
+  // The middle of the longest free stretch.
+  const free = () => {
+    const edges = [0, ...ranges.flat(), 24];
+    let best = [0, 0];
+    for (let i = 0; i < edges.length; i += 2) if (edges[i + 1] - edges[i] > best[1] - best[0]) best = [edges[i], edges[i + 1]];
+    const length = Math.min(2, (best[1] - best[0]) / 2);
+    const start = Math.floor(best[0] + best[1] - length) / 2;
+    return length >= 0.5 && ranges.length < 8 ? [start, start + Math.ceil(length * 2) / 2] : null;
   };
-  from.oninput = () => { if (+from.value >= +to.value) from.value = to.value - 0.5; draw(); };
-  to.oninput = () => { if (+to.value <= +from.value) to.value = +from.value + 0.5; draw(); };
-  from.onchange = to.onchange = () => onChange(field.key, [+from.value, +to.value]);
+  add.onclick = () => { ranges = [...ranges, free()].sort((a, b) => a[0] - b[0]); save(); };
+
+  function row(range, index) {
+    const handle = (name, start) => {
+      const input = el("input", { type: "range", min: 0, max: 24, step: 0.5, ariaLabel: name });
+      input.value = start;
+      return input;
+    };
+    const from = handle("From", range[0]), to = handle("To", range[1]);
+    const output = el("output");
+    const track = el("div", { className: "two-handles" }, from, to);
+    const show = () => {
+      output.textContent = `${time(+from.value)} - ${time(+to.value)}`;
+      from.ariaValueText = time(+from.value);
+      to.ariaValueText = time(+to.value);
+      track.style.setProperty("--from", from.value / 24);
+      track.style.setProperty("--to", to.value / 24);
+      from.style.zIndex = from.value > 12 ? 2 : 1;     // keeps both reachable when they meet
+    };
+    from.oninput = () => { if (+from.value >= +to.value) from.value = to.value - 0.5; show(); };
+    to.oninput = () => { if (+to.value <= +from.value) to.value = +from.value + 0.5; show(); };
+    from.onchange = to.onchange = () => { ranges = ranges.with(index, [+from.value, +to.value]); save(); };
+    show();
+    const remove = el("button", { type: "button", textContent: "Remove", ariaLabel: `Remove ${output.textContent}`, hidden: ranges.length < 2 });
+    remove.onclick = () => { ranges = ranges.toSpliced(index, 1); save(); };
+    return el("div", { className: "range" }, output, track, remove);
+  }
+  function draw() {
+    list.replaceChildren(...ranges.map(row));
+    add.hidden = !free();
+  }
   draw();
   return el("div", { className: "field", role: "group", ariaLabel: field.label },
-    el("label", {}, field.label, output), track, field.help ? el("small", { textContent: field.help }) : null);
+    el("label", { textContent: field.label }), list, add, field.help ? el("small", { textContent: field.help }) : null);
 }
 
 // --- now showing --------------------------------------------------------------
@@ -196,8 +225,13 @@ async function command(name, plugin) {
 }
 
 async function saveSettings(values) {
-  await attempt(async () => { await api("PUT", "/api/settings", values); toast("Saved"); });
+  const saved = await attempt(async () => {
+    const result = await api("PUT", "/api/settings", values);
+    toast("Saved");
+    return result;
+  });
   poll();
+  return saved;
 }
 
 async function showNow() {

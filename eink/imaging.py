@@ -307,6 +307,13 @@ def pack(indexed):
     return joined.to_bytes(len(high), "big")
 
 
+def in_pure_colours(indexed):
+    """An RGB image that comes out of convert(..., "graphic") exactly the same."""
+    image = indexed.copy()
+    image.putpalette([v for colour in IDEAL for v in colour] + list(IDEAL[0]) * (256 - len(IDEAL)))
+    return image.convert("RGB")
+
+
 def seen_from_afar(indexed, blur=1.0):
     """The picture with its dots blended in linear light, the way the eye does it.
 

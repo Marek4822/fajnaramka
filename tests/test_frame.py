@@ -136,7 +136,7 @@ class OnlinePluginsTest(unittest.TestCase):
         patch = mock.patch.object(keys, "FILE", Path(temp.name) / "keys.txt")
         patch.start()
         self.addCleanup(patch.stop)
-        self.plugins, errors = load_plugins(mock.Mock(), temp.name)
+        self.plugins, errors = load_plugins(mock.Mock(tuning=dict, refresh_seconds=25.0), temp.name)
         self.assertEqual(errors, {})
         keys.prepare(self.plugins.values())
 
@@ -235,6 +235,74 @@ class OnlinePluginsTest(unittest.TestCase):
             apod.render((800, 480))
         self.assertEqual(apod.caption, "With a still (2026-12-25)")
         self.assertIsNone(apod.problem)
+
+    def test_on_this_day(self):
+        plugin = self.plugins["onthisday"]
+        file = io.BytesIO()
+        Image.new("RGB", (900, 700), "navy").save(file, "JPEG")
+        page = ("== Wydarzenia w Polsce ==\n* [[1820]] – [[Adam Mickiewicz]] napisał ''[[Oda do młodości|Odę do młodości]]''."
+                "<ref>x</ref>\n* [[1939]]:\n** Niemcy zamordowali w [[Wawer|Wawrze]] pod Warszawą 107 osób.\n== Urodzili się ==\n"
+                "* [[1900]] – [[Ktoś Inny]], ktoś bardzo znany i lubiany")
+        def answer(url, params=None):
+            if params is None:
+                return {"selected": [{"year": 1898, "text": "The Curies (Marie Curie pictured) announced radium.",
+                                      "pages": [{"titles": {"normalized": "Marie Curie"}}]}]}
+            if params["action"] == "parse":
+                return {"parse": {"wikitext": page}}
+            title = params["titles"].split("|")[0]
+            return {"query": {"pages": [{"title": title, "pageimage": "a.jpg", "thumbnail": {"source": "https://x.org/a.jpg"}}]}}
+        for language, expected in (("en", "1898: The Curies announced radium."),
+                                   ("pl", "1820: Adam Mickiewicz napisał Odę do młodości.")):
+            plugin.save_options({"language": language})
+            with mock.patch.object(net, "get_json", side_effect=answer) as asked, \
+                    mock.patch.object(net, "download", return_value=file.getvalue()):
+                for size in ((800, 480), (480, 800)):
+                    self.assertTrue(imaging.is_ready_made(plugin.render(size)))
+            self.assertEqual(asked.call_count, 2)       # the second time from disk
+            self.assertEqual(plugin.caption, expected)
+        plugin.save_options({"language": "en"})
+        with mock.patch.object(net, "get_json", side_effect=net.NetError("down")) as asked:
+            for _ in range(2):
+                with self.assertRaisesRegex(PluginError, "down"):
+                    plugin.render((800, 480))
+        self.assertEqual(asked.call_count, 1)
+
+    def test_moon_phases(self):
+        from plugins.moon import phase_number
+        from plugins.moon.phase import UTC, next_time
+        # Published times; 2024-04-08 was a total solar eclipse.
+        for target, known in ((0, "2024-04-08 18:21"), (180, "2024-01-25 17:54"), (0, "2026-08-12 17:37"), (180, "2026-12-24 01:28")):
+            known = datetime.datetime.strptime(known, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+            found = next_time(target, known - datetime.timedelta(days=9))
+            self.assertLess(abs((found - known).total_seconds()), 30 * 60, known)
+        self.assertEqual([phase_number(a) for a in (359, 3, 45, 90, 120, 180, 200, 268, 300)], [0, 0, 1, 2, 3, 4, 5, 6, 7])
+
+    def test_drawn_plugins_in_every_style(self):
+        cases = [("moon", {}), ("year", {})] + [("clock", {"style": s, "date": d}) for d in (True, False)
+                 for s in ("classic", "station", "digital", "flip", "big", "words")]
+        for id, options in cases:
+            for language in ("en", "pl"):
+                self.plugins[id].save_options({**options, "language": language})
+                for size in ((800, 480), (480, 800)):
+                    image = self.plugins[id].render(size)
+                    self.assertEqual(image.size, size)
+                    self.assertTrue(imaging.is_ready_made(image), (id, options))
+
+    def test_words_for_the_time(self):
+        from plugins.clock.words import in_words
+        say = lambda h, m, language: " ".join(line for line, _ in in_words(h, m, language))
+        self.assertEqual(say(14, 30, "pl"), "wpół do trzeciej")
+        self.assertEqual(say(14, 10, "pl"), "dziesięć po drugiej")
+        self.assertEqual(say(23, 58, "pl"), "jest dwunasta")
+        self.assertEqual(say(12, 45, "pl"), "za kwadrans pierwsza")
+        self.assertEqual(say(12, 40, "en"), "twenty to one")
+        self.assertEqual(say(0, 0, "en"), "it's twelve o'clock")
+
+    def test_days_left(self):
+        from plugins.year import days_left
+        self.assertEqual([days_left(n, "pl") for n in (0, 1, 2, 5, 12, 22)], ["Ostatni dzień roku", "Został 1 dzień",
+                         "Zostały 2 dni", "Zostało 5 dni", "Zostało 12 dni", "Zostały 22 dni"])
+        self.assertEqual(days_left(1, "en"), "1 day left")
 
     def test_errors_do_not_leak_the_key(self):
         with self.assertRaises(net.NetError) as caught:
@@ -435,14 +503,36 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(self.engine.status()["caption"], "a")
 
     def test_working_hours(self):
-        self.engine.save_settings({"hours_on": True, "hours": [5, 10.5]})
+        self.engine.save_settings({"hours_on": True, "hours": [5, 10.5]})      # the older way to write it
         at = lambda day, hour, minute=0: time.mktime((2026, 6, day, hour, minute, 0, 0, 0, -1))
         for now, expected in ((at(1, 4, 59), (False, at(1, 5))), (at(1, 5), (True, at(1, 10, 30))),
                               (at(1, 10, 30), (False, at(2, 5)))):
             self.assertEqual(self.engine._working_hours(now), expected)
-        self.engine.save_settings({"hours": [0, 24]})
+        self.engine.save_settings({"hours": [[14, 22], [5, 7], [6, 7.5]]})
+        self.assertEqual(self.engine.settings["hours"], [[5, 7.5], [14, 22]])
+        for now, expected in ((at(1, 6), (True, at(1, 7, 30))), (at(1, 8), (False, at(1, 14))),
+                              (at(1, 15), (True, at(1, 22))), (at(1, 23), (False, at(2, 5)))):
+            self.assertEqual(self.engine._working_hours(now), expected)
+        self.engine.save_settings({"hours": [[22, 24], [0, 6]]})      # through the night
+        for now, expected in ((at(1, 23), (True, at(2, 6))), (at(2, 0), (True, at(2, 6))), (at(2, 7), (False, at(2, 22)))):
+            self.assertEqual(self.engine._working_hours(now), expected)
+        self.engine.save_settings({"hours": [[0, 12], [12, 24]]})
         self.assertEqual(self.engine._working_hours(at(1, 0)), (True, None))
-        self.call("PUT", "/api/settings", 400, json={"hours": [10, 5]})
+        for bad in ([10, 5], [], [[1, 2], [5]], [[0, 25]]):
+            self.call("PUT", "/api/settings", 400, json={"hours": bad})
+
+    def test_clock_refreshes_just_before_the_full_minutes(self):
+        self.call("PUT", "/api/playlist", json={"ids": ["clock"]})
+        self.idle(1)
+        clock, engine = self.engine.plugins["clock"], self.engine
+        engine.refresh_seconds = 30
+        at = lambda minute, second: time.mktime((2026, 6, 1, 14, minute, second, 0, 0, -1))
+        self.assertEqual(clock.next_refresh(at(2, 0)), at(4, 30))
+        self.assertEqual(clock.next_refresh(at(5, 2)), at(9, 30))      # just drawn, not again at once
+        self.assertEqual(clock.next_refresh(at(4, 58)), at(9, 30))
+        self.assertEqual(engine._due()[0], "refresh")
+        clock.next_refresh = lambda rendered: 1 / 0                    # must not stop the frame
+        self.assertEqual(engine._due()[1], engine.state["rendered_at"] + 900)
 
     def test_sleeps_and_wakes(self):
         self.upload("black")

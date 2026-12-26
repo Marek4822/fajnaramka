@@ -33,7 +33,7 @@ TIMING = [
     fields.select("rotate", "Change plugin every", _TIMES, HOUR,
                   help="How long one plugin stays before the next one takes over."),
     fields.select("refresh", "Refresh the plugin every", [(0, "Never")] + _TIMES, 15 * MINUTE,
-                  help="How often the plugin on screen updates. The carousel moves to its next picture."),
+                  help="How often the plugin on screen updates. The carousel moves to its next picture. The clock has its own setting."),
 ]
 PICTURE = [
     fields.select("look", "Look", [("clear", "Clear, finest dots"), ("inks", "Made for e-ink, more solid colour"),
@@ -53,8 +53,9 @@ MOUNTING = [
 ]
 HOURS = [
     fields.toggle("hours_on", "Only work at certain hours"),
-    fields.hours("hours", "Works from - to", [6, 22],
-                 help="Outside these hours the display is blank and asleep."),
+    fields.hours("hours", "Works from - to", [[6, 22]],
+                 help="Outside these hours the display is blank and asleep. For a night, use one that ends at 24:00 "
+                      "and one that starts at 00:00."),
 ]
 ALL_SETTINGS = TIMING + PICTURE + MOUNTING + HOURS
 
@@ -73,6 +74,7 @@ class Engine:
         self.error = None           # last display problem
         self.plugin_errors = {}     # id -> last render problem
         self.nothing_to_show = False
+        self.refresh_seconds = 25.0 # how long the last refresh took
         self._retry_at = 0
         self._queue = []
         self._cond = threading.Condition()
@@ -213,17 +215,22 @@ class Engine:
     def _working_hours(self, now):
         """(working now?, timestamp of the next switch or None)"""
         settings = self.settings
-        start, end = settings["hours"]
-        if not settings["hours_on"] or (start, end) == (0, 24):
+        if not settings["hours_on"] or settings["hours"] == [[0, 24]]:
             return True, None
         today = time.localtime(now)
 
-        def at(hour, day=0):
+        def at(hour, day):
             return time.mktime((today.tm_year, today.tm_mon, today.tm_mday + day,
                                 int(hour), round(hour % 1 * 60), 0, 0, 0, -1))
-        if now < at(start):
-            return False, at(start)
-        return (True, at(end)) if now < at(end) else (False, at(start, 1))
+        spans = []
+        for day in (-1, 0, 1, 2):
+            for start, end in settings["hours"]:
+                if spans and spans[-1][1] == at(start, day):    # goes on past midnight
+                    spans[-1][1] = at(end, day)
+                else:
+                    spans.append([at(start, day), at(end, day)])
+        start, end = next(span for span in spans if now < span[1])
+        return (True, end) if now >= start else (False, start)
 
     def _due(self):
         """(command, timestamp) of the next automatic change, or None."""
@@ -250,11 +257,21 @@ class Engine:
             due = ("refresh" if current in playlist else "next", 0)
         else:
             due = ("next", since + settings["rotate"])
-            if settings["refresh"] and current != TEST_CARD:
-                refresh = ("refresh", rendered + settings["refresh"])
-                if refresh[1] < due[1]:
-                    due = refresh
+            refresh = self._next_refresh(current, rendered, settings)
+            if refresh and refresh < due[1]:
+                due = ("refresh", refresh)
         return due[0], max(due[1], self._retry_at)
+
+    def _next_refresh(self, current, rendered, settings):
+        if current == TEST_CARD:
+            return None
+        try:
+            own = self.plugins[current].next_refresh(rendered)
+            if own is not None:
+                return max(float(own), rendered + 60)       # a faulty plugin must not wear out the panel
+        except Exception as error:
+            log.error("plugin %s: next_refresh failed: %s", current, error)
+        return rendered + settings["refresh"] if settings["refresh"] else None
 
     def _candidates(self):
         """Playlist starting after the current plugin and wrapping around to it."""
@@ -343,7 +360,7 @@ class Engine:
             source, _ = self._load_source()
             if source is None:
                 raise ValueError("Put a photo on the display first.")
-            self._draw(imaging.compare_looks(source, self._tuning()), force=True, comparing=True)
+            self._draw(imaging.compare_looks(source, self.tuning()), force=True, comparing=True)
             now = time.time()       # leave time to look at it
             self.state.update(plugin_since=now, rendered_at=now)
         elif name == "test":
@@ -390,10 +407,11 @@ class Engine:
             return None
 
     def _present(self, image, mode, force=False):
-        picture = imaging.convert(image, mode, self._tuning())
+        picture = imaging.convert(image, mode, self.tuning())
         self._draw(picture, force, source=image, source_mode=mode)
 
-    def _tuning(self):
+    def tuning(self):
+        """The user's picture settings, for imaging.convert()."""
         settings = self.settings
         return {f["key"]: settings[f["key"]] for f in PICTURE}
 
@@ -423,7 +441,8 @@ class Engine:
         self.busy = "refreshing"
         started = time.monotonic()
         draw()
-        log.info("display refreshed in %.1f s", time.monotonic() - started)
+        self.refresh_seconds = time.monotonic() - started
+        log.info("display refreshed in %.1f s", self.refresh_seconds)
         self._save_png("current.png", picture)
         now = time.time()
         self.state.update(dirty=False, shown_at=now, frame=str(int(now * 1000)),

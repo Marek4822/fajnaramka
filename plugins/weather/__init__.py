@@ -1,12 +1,11 @@
 """Weather now and for three days, from https://www.weatherapi.com/docs/"""
 import datetime
 import time
-from functools import lru_cache
-from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from eink import net
+from eink.draw import BOLD, NORMAL, THIN, font
 from eink.fields import select, text
 from eink.plugin import Plugin, PluginError
 
@@ -16,8 +15,6 @@ API = "https://api.weatherapi.com/v1/forecast.json"
 FRESH = 10 * 60             # ask again after this long
 STILL_USABLE = 3 * 3600     # without internet, show the last answer this long
 RED = (255, 0, 0)
-FONT = str(Path(__file__).with_name("Inter.ttf"))
-THIN, NORMAL, BOLD = 250, 500, 650
 
 WORDS = {
     "en": {"days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "today": "Today", "now": "Now",
@@ -228,13 +225,6 @@ class Weather(Plugin):
 
     def _number(self, source, field):
         return source[field + ("_c" if self.options["units"] == "metric" else "_f")]
-
-
-@lru_cache(maxsize=64)
-def font(size, weight):
-    face = ImageFont.truetype(FONT, size)
-    face.set_variation_by_axes([min(max(size, 14), 32), weight])
-    return face
 
 
 def wet_chance(source, prefix="daily_"):

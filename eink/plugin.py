@@ -21,7 +21,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from . import fields, keys
+from . import fields, imaging, keys
 from .store import JsonStore
 
 log = logging.getLogger(__name__)
@@ -54,6 +54,12 @@ class Plugin:
         long as it has a timeout. Called again every time the picture is due.
         """
         raise NotImplementedError
+
+    def next_refresh(self, rendered):
+        """When to render again (a timestamp), given when it was last rendered.
+
+        None: as often as the user chose under "Refresh the plugin every"."""
+        return None
 
     def routes(self, blueprint):
         """Add Flask routes; they live under /api/plugins/<folder name>/."""
@@ -89,6 +95,11 @@ class Plugin:
     def show_now(self):
         """Put this plugin on the display right away."""
         self.engine.command("show", self.id)
+
+    def dither(self, image):
+        """A photo turned into dots of the six inks, with the user's picture settings.
+        For photos inside a "graphic" plugin."""
+        return imaging.in_pure_colours(imaging.convert(image, "photo", self.engine.tuning()))
 
     @staticmethod
     def font(size, bold=False):

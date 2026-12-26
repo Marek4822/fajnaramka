@@ -25,13 +25,29 @@ def slider(key, label, min, max, step, default, help=""):
 
 
 def hours(key, label, default, help=""):
-    """From-to on a 24 hour day, as [6, 22.5]. One slider with two handles."""
+    """Parts of a 24 hour day, as [[5, 7], [14, 22.5]]. Sliders with two handles each."""
     return {"type": "hours", "key": key, "label": label, "default": default, "help": help}
 
 
 def text(key, label, default="", help="", max_length=500):
     return {"type": "text", "key": key, "label": label, "default": default, "help": help,
             "max_length": max_length}
+
+
+def _is_range(value):
+    return isinstance(value, list) and len(value) == 2 \
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value) and 0 <= value[0] < value[1] <= 24
+
+
+def _merge(ranges):
+    """In order, with overlapping and touching ones joined."""
+    merged = []
+    for start, end in sorted(ranges):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return merged
 
 
 def _check(field, value):
@@ -43,10 +59,10 @@ def _check(field, value):
     if kind == "slider" and isinstance(value, (int, float)) and not isinstance(value, bool) \
             and field["min"] <= value <= field["max"]:
         return value
-    if kind == "hours" and isinstance(value, list) and len(value) == 2 \
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value) \
-            and 0 <= value[0] < value[1] <= 24:
-        return value
+    if kind == "hours" and isinstance(value, list) and value:
+        ranges = value if isinstance(value[0], list) else [value]       # older versions had just one
+        if len(ranges) <= 8 and all(_is_range(r) for r in ranges):
+            return _merge(ranges)
     if kind == "text" and isinstance(value, str) and len(value) <= field["max_length"]:
         return value
     raise ValueError(f"{field['label']}: that value is not allowed")
