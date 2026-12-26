@@ -24,6 +24,18 @@ If `requirements.txt` changed, the new libraries are installed first. Photos and
 settings are in `data/`, which git ignores. Run `install.sh` again only if
 `deploy/install.sh` itself changed.
 
+## API keys
+
+Open `keys.txt` in the project folder and put your key after the `=` sign:
+
+```
+weatherapi = your-key-here
+nasa = your-key-here
+```
+
+Save it, that is all. The file appears when the app starts for the first time. Git
+ignores it, so it stays on that machine and your keys never end up online.
+
 ## Run on a PC
 
 ```bash
@@ -60,7 +72,10 @@ Restart the app, then turn the plugin on under Plugins. The settings form is mad
 |---|---|
 | `mode` | `"photo"` dithers. `"graphic"` uses only the six flat inks, for sharp text. |
 | `render(size)` | Return an image of that size, or `None` if there is nothing to show. |
-| `settings` | `select`, `toggle`, `slider`, `text` from `eink/fields.py`. Read them with `self.options`. |
+| `key`, `key_url` | Adds a line to `keys.txt`. Read it with `self.api_key()`. |
+| `eink/net.py` | `get_json()` and `download()` with timeouts and safe error messages. |
+| `PluginError` | Raise it to show a message to the user as it is. |
+| `settings` | `select`, `toggle`, `slider`, `hours`, `text` from `eink/fields.py`. Read them with `self.options`. |
 | `self.caption` | Text under the picture on the website. |
 | `self.state` | Saved values: `self.state.get("x")`, `self.state.update(x=1)`. |
 | `self.data_dir` | A folder for the plugin's files. |

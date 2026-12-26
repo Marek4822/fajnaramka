@@ -5,7 +5,7 @@ import logging
 from flask import Blueprint, Flask, jsonify, request, send_file, send_from_directory
 
 from . import fields, refine, system
-from .engine import MOUNTING, PICTURE, TIMING
+from .engine import HOURS, MOUNTING, PICTURE, TIMING
 from .plugin import PLUGIN_DIR
 
 log = logging.getLogger(__name__)
@@ -74,7 +74,7 @@ def create_app(engine, load_errors, stop_event):
 
     @app.get("/api/settings")
     def get_settings():
-        return jsonify(values=engine.settings, timing=TIMING, picture=PICTURE, mounting=MOUNTING)
+        return jsonify(values=engine.settings, timing=TIMING, picture=PICTURE, mounting=MOUNTING, hours=HOURS)
 
     @app.put("/api/settings")
     def put_settings():
@@ -96,6 +96,7 @@ def create_app(engine, load_errors, stop_event):
         return {"id": plugin.id, "name": plugin.name, "description": plugin.description,
                 "settings": plugin.settings, "values": plugin.options,
                 "enabled": plugin.id in engine.playlist, "error": engine.plugin_errors.get(plugin.id),
+                "key_note": plugin.key_note, "key_required": plugin.key_required,
                 "ui": (PLUGIN_DIR / plugin.id / "ui.js").exists()}
 
     @app.get("/api/plugins")

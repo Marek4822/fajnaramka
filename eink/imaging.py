@@ -48,6 +48,7 @@ LIFT = 0.85      # gamma of the "clear" look; lower is brighter
 NEUTRAL = {"look": "clear", "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0, "clean": 0.0}
 
 LUT_SIZE = 17
+MAX_PIXELS = 50_000_000     # a Pi Zero has 512 MB of memory
 # Exponent of the space we dither in. 1.0 = as stored in the file (too bright),
 # 2.2 = fully linear (8 bits are too coarse for shadows). 1.8 is close to linear.
 DITHER_GAMMA = 1.8
@@ -316,8 +317,31 @@ def seen_from_afar(indexed, blur=1.0):
     return linear.point([round(255 * (v / 255) ** (1 / DITHER_GAMMA)) for v in range(256)] * 3)
 
 
+def open_upload(file, max_side):
+    """Reads any picture file. Returns (RGB image, whether it is ready-made for e-ink)."""
+    try:
+        with Image.open(file) as image:
+            if image.width * image.height > MAX_PIXELS:
+                raise ValueError("That picture has too many pixels (50 megapixels at most).")
+            # Already prepared for e-ink? Then keep every single dot.
+            exact = max(image.size) <= max_side and image.format != "JPEG" and is_ready_made(image)
+            image.draft("RGB", (max_side, max_side))    # decodes big JPEGs at reduced size
+            image.thumbnail((max_side * 2, max_side * 2), Image.Resampling.BOX)
+            picture = ImageOps.exif_transpose(image)
+            if picture.mode != "RGB":                   # transparent parts become white
+                picture = picture.convert("RGBA")
+                white = Image.new("RGBA", picture.size, "white")
+                picture = Image.alpha_composite(white, picture).convert("RGB")
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("This file is not a picture I can read. Try JPG or PNG.")
+    picture.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    return picture, exact
+
+
 def fit(image, size, how="fill"):
-    """Resize to exactly `size`. how: fill (crop), blur or white (letterbox)."""
+    """Resize to exactly `size`. how: fill (crop), blur, white or black (letterbox)."""
     image = image.convert("RGB")
     if how == "fill":
         return ImageOps.fit(image, size, Image.Resampling.LANCZOS, centering=(0.5, 0.45))
@@ -327,7 +351,7 @@ def fit(image, size, how="fill"):
         small = small.filter(ImageFilter.GaussianBlur(4))
         canvas = small.resize(size, Image.Resampling.BICUBIC)
     else:
-        canvas = Image.new("RGB", size, "white")
+        canvas = Image.new("RGB", size, how)
     canvas.paste(inner, ((size[0] - inner.width) // 2, (size[1] - inner.height) // 2))
     return canvas
 

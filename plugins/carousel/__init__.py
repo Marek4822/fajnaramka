@@ -6,14 +6,13 @@ import time
 import uuid
 
 from flask import jsonify, request, send_from_directory
-from PIL import Image, ImageOps
+from PIL import Image
 
 from eink import imaging
 from eink.fields import select
 from eink.plugin import Plugin
 
 MAX_SIDE = 1600             # plenty for an 800x480 panel, even after cropping
-MAX_PIXELS = 50_000_000     # a Pi Zero has 512 MB of memory
 THUMB = (360, 360)
 ID = re.compile(r"[0-9a-f]{32}")
 
@@ -77,24 +76,7 @@ class Carousel(Plugin):
 
     def _add(self, upload):
         id = uuid.uuid4().hex
-        try:
-            with Image.open(upload.stream) as image:
-                if image.width * image.height > MAX_PIXELS:
-                    raise ValueError("That picture has too many pixels (50 megapixels at most).")
-                # Already prepared for e-ink? Then keep every single dot.
-                exact = max(image.size) <= MAX_SIDE and image.format != "JPEG" and imaging.is_ready_made(image)
-                image.draft("RGB", (MAX_SIDE, MAX_SIDE))    # decodes big JPEGs at reduced size
-                image.thumbnail((MAX_SIDE * 2, MAX_SIDE * 2), Image.Resampling.BOX)
-                picture = ImageOps.exif_transpose(image)
-                if picture.mode != "RGB":                   # transparent parts become white
-                    picture = picture.convert("RGBA")
-                    white = Image.new("RGBA", picture.size, "white")
-                    picture = Image.alpha_composite(white, picture).convert("RGB")
-        except ValueError:
-            raise
-        except Exception:
-            raise ValueError("This file is not a picture I can read. Try JPG or PNG.")
-        picture.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
+        picture, exact = imaging.open_upload(upload.stream, MAX_SIDE)
         if exact:
             picture.save(self.folder / f"{id}.png")
         else:

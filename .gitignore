@@ -1,5 +1,6 @@
 # Photos and settings live on each device, so pulls never conflict with them.
 /data/
+/keys.txt
 /build/
 /.venv/
 __pycache__/

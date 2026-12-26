@@ -9,7 +9,7 @@ from pathlib import Path
 
 import waitress
 
-from eink import system
+from eink import keys, system
 from eink.engine import Engine
 from eink.panel import create_driver
 from eink.plugin import load_plugins
@@ -27,6 +27,7 @@ def main():
 
     engine = Engine(create_driver(), data_dir)
     engine.plugins, load_errors = load_plugins(engine, data_dir)
+    keys.prepare(engine.plugins.values())
     server = waitress.create_server(create_app(engine, load_errors, stop),
                                     host="0.0.0.0", port=port, threads=4)
     threading.Thread(target=server.run, name="web", daemon=True).start()

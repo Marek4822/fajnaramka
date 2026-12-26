@@ -24,6 +24,11 @@ def slider(key, label, min, max, step, default, help=""):
             "default": default, "help": help}
 
 
+def hours(key, label, default, help=""):
+    """From-to on a 24 hour day, as [6, 22.5]. One slider with two handles."""
+    return {"type": "hours", "key": key, "label": label, "default": default, "help": help}
+
+
 def text(key, label, default="", help="", max_length=500):
     return {"type": "text", "key": key, "label": label, "default": default, "help": help,
             "max_length": max_length}
@@ -37,6 +42,10 @@ def _check(field, value):
         return value
     if kind == "slider" and isinstance(value, (int, float)) and not isinstance(value, bool) \
             and field["min"] <= value <= field["max"]:
+        return value
+    if kind == "hours" and isinstance(value, list) and len(value) == 2 \
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value) \
+            and 0 <= value[0] < value[1] <= 24:
         return value
     if kind == "text" and isinstance(value, str) and len(value) <= field["max_length"]:
         return value

@@ -57,6 +57,8 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
       input.value = value;
       output = el("output", { textContent: value });
       read = () => Number(input.value);
+    } else if (field.type === "hours") {
+      return hoursField(id, field, value, onChange);
     } else {
       input = el("input", { id, type: "text", value, maxLength: field.max_length });
       read = () => input.value;
@@ -72,6 +74,33 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
     label.append(input);
     return el("div", { className: "field" }, label, help);
   }));
+}
+
+// One track with two handles, in half hours.
+function hoursField(id, field, value, onChange) {
+  const time = (h) => `${String(Math.floor(h)).padStart(2, "0")}:${h % 1 ? "30" : "00"}`;
+  const handle = (name, start) => {
+    const input = el("input", { type: "range", min: 0, max: 24, step: 0.5, ariaLabel: name });
+    input.value = start;
+    return input;
+  };
+  const from = handle("From", value[0]), to = handle("To", value[1]);
+  const output = el("output");
+  const track = el("div", { className: "two-handles" }, from, to);
+  const draw = () => {
+    output.textContent = `${time(+from.value)} - ${time(+to.value)}`;
+    from.ariaValueText = time(+from.value);
+    to.ariaValueText = time(+to.value);
+    track.style.setProperty("--from", from.value / 24);
+    track.style.setProperty("--to", to.value / 24);
+    from.style.zIndex = from.value > 12 ? 2 : 1;     // keeps both reachable when they meet
+  };
+  from.oninput = () => { if (+from.value >= +to.value) from.value = to.value - 0.5; draw(); };
+  to.oninput = () => { if (+to.value <= +from.value) to.value = +from.value + 0.5; draw(); };
+  from.onchange = to.onchange = () => onChange(field.key, [+from.value, +to.value]);
+  draw();
+  return el("div", { className: "field", role: "group", ariaLabel: field.label },
+    el("label", {}, field.label, output), track, field.help ? el("small", { textContent: field.help }) : null);
 }
 
 // --- now showing --------------------------------------------------------------
@@ -90,7 +119,7 @@ function duration(seconds) {
 function applyStatus(next) {
   status = next;
   clockOffset = next.now - Date.now() / 1000;
-  const off = next.power === "off", updating = Boolean(next.busy || next.queued.length);
+  const off = next.power === "off", still = off || next.asleep, updating = Boolean(next.busy || next.queued.length);
 
   const picture = $("#picture");
   const src = next.frame ? `/api/current.png?v=${next.frame}` : "";
@@ -104,15 +133,16 @@ function applyStatus(next) {
   $("#frame").classList.toggle("portrait", next.size[1] > next.size[0]);
   $("#frame").style.setProperty("--shape", `${next.size[0]} / ${next.size[1]}`);
 
-  $("#title").textContent = off ? "Display is off" : next.plugin_name || "Nothing to show";
-  $("#caption").textContent = off ? "Turn it on in Settings." : next.caption;
+  $("#title").textContent = off ? "Display is off" : next.asleep ? "Display is asleep" : next.plugin_name || "Nothing to show";
+  $("#caption").textContent = off ? "Turn it on in Settings." : next.asleep ? "Outside its working hours." : next.caption;
   const problem = next.error || (next.nothing_to_show && next.frame ? "No plugin has anything new to show." : "");
   $("#problem").textContent = problem;
   $("#problem").hidden = !problem;
 
   $("#pause").textContent = next.paused ? "Resume" : "Pause";
-  $("#pause").disabled = off;
-  document.querySelectorAll("[data-command]").forEach((button) => { button.disabled = off; });
+  $("#pause").disabled = still;
+  $("#clock").textContent = `The clock of the Pi says ${next.clock}.`;
+  document.querySelectorAll("[data-command]").forEach((button) => { button.disabled = still; });
   $("#power").textContent = off ? "Turn on" : "Turn off";
   $("#power-text").textContent = off
     ? "The display is off: blank, asleep, and not changing."
@@ -128,10 +158,11 @@ function tick() {
   if (status.busy === "refreshing") line = "Updating the display. This takes about half a minute.";
   else if (status.busy || status.queued.length) line = "Preparing the next picture…";
   else if (status.power === "off") line = "";
-  else if (status.paused) line = "Paused. This picture stays until you resume.";
+  else if (status.paused && !status.asleep) line = "Paused. This picture stays until you resume.";
   else if (change) {
     const left = change.at - now;
-    const what = change.action === "refresh" ? "Refreshes in" : status.next_plugin === status.plugin_name
+    const what = change.action === "wake" ? "Wakes up in" : change.action === "sleep" ? "Goes to sleep in"
+      : change.action === "refresh" ? "Refreshes in" : status.next_plugin === status.plugin_name
       ? "Next picture in" : `${status.next_plugin} in`;
     line = left > 0 ? `${what} ${duration(left)}` : "Any moment now…";
     progress = 1 - left / Math.max(change.at - (status.started || status.shown_at || now), 1);
@@ -216,7 +247,7 @@ async function showPlugins(id) {
     el("a", { className: `tile ${kind}`, href: `#plugins/${id}`, ariaLabel: `${name}, ${note}` },
       el("img", { src: `/plugins/${id}/icon.svg`, alt: "", width: 68, height: 68 }), el("span", { textContent: name }));
   $("#plugin-grid").replaceChildren(
-    ...plugins.map((p) => tile(p.id, p.name, `${p.enabled ? "on" : ""} ${p.error ? "failed" : ""}`, p.enabled ? "on" : "off")),
+    ...plugins.map((p) => tile(p.id, p.name, `${p.enabled ? "on" : ""} ${p.error || (p.enabled && p.key_note && p.key_required) ? "failed" : ""}`, p.enabled ? "on" : "off")),
     ...broken.map((b) => tile(b.id, b.id, "failed", "could not be loaded")));
 }
 
@@ -241,7 +272,8 @@ function pluginCard(plugin, enabled) {
     el("div", { className: "plugin-head" },
       el("img", { src: `/plugins/${plugin.id}/icon.svg`, alt: "", width: 56, height: 56 }),
       el("div", {}, el("h1", { textContent: plugin.name }), el("p", { className: "muted", textContent: plugin.description })), toggle),
-    plugin.error ? el("p", { className: "problem", textContent: plugin.error }) : null,
+    plugin.key_note ? el("p", { className: plugin.key_required ? "problem" : "muted small", textContent: plugin.key_note }) : null,
+    plugin.error && plugin.error !== plugin.key_note ? el("p", { className: "problem", textContent: plugin.error }) : null,
     plugin.enabled ? el("div", { className: "buttons" },
       el("button", { textContent: "Show now", onclick: showNow }),
       enabled.length > 1 ? el("button", { textContent: "Move earlier", disabled: place === 0, onclick: () => move(-1) }) : null,
@@ -282,6 +314,7 @@ function updatePreview() {
 
 async function showSettings() {
   const [settings, system] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/system"), showActive()]);
+  buildForm($("#hours"), settings.hours, settings.values, (key, value) => saveSettings({ [key]: value }));
   buildForm($("#mounting"), settings.mounting, settings.values, (key, value) => saveSettings({ [key]: value }));
 
   const start = (values) => {

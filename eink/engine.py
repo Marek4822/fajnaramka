@@ -14,6 +14,7 @@ from PIL import Image
 
 from . import fields, imaging
 from .panel import HEIGHT, WIDTH, PanelError
+from .plugin import PluginError
 from .store import JsonStore, write_atomic
 
 log = logging.getLogger(__name__)
@@ -50,7 +51,12 @@ MOUNTING = [
         (0, "Landscape"), (90, "Portrait"), (180, "Landscape, upside down"),
         (270, "Portrait, upside down")]),
 ]
-ALL_SETTINGS = TIMING + PICTURE + MOUNTING
+HOURS = [
+    fields.toggle("hours_on", "Only work at certain hours"),
+    fields.hours("hours", "Works from - to", [6, 22],
+                 help="Outside these hours the display is blank and asleep."),
+]
+ALL_SETTINGS = TIMING + PICTURE + MOUNTING + HOURS
 
 COMMANDS = {"next", "refresh", "redraw", "show", "test", "compare", "off", "on"}
 
@@ -84,7 +90,7 @@ class Engine:
         before = self.settings
         self.config.update(settings={**before, **incoming})
         after = self.settings
-        if self.state.get("power") != "off" and self.state.get("plugin"):
+        if self.state.get("power") != "off" and self.state.get("plugin") and not self.state.get("asleep"):
             if before["rotation"] != after["rotation"]:
                 self.command("refresh")
             elif any(before[f["key"]] != after[f["key"]] for f in PICTURE) \
@@ -131,6 +137,8 @@ class Engine:
         with self._cond:
             if is_off and name != "on" and ("on", None) not in self._queue:
                 raise ValueError("The display is off. Turn it on first.")
+            if self.state.get("asleep") and name not in ("on", "off"):
+                raise ValueError("The display is asleep now. You can change its hours in Settings.")
             if name == "show" and argument not in self.playlist:
                 raise ValueError("Turn this plugin on first.")
             if name == "compare" and (self.state.get("source_mode") != "photo"
@@ -163,6 +171,8 @@ class Engine:
         name = "Test card" if state.get("plugin") == TEST_CARD else plugin.name if plugin else None
         return {
             "power": state.get("power", "on"),
+            "asleep": bool(state.get("asleep")),
+            "clock": time.strftime("%H:%M"),
             "paused": bool(state.get("paused")),
             "busy": self.busy,
             "queued": queued,
@@ -200,10 +210,36 @@ class Engine:
 
     # --- scheduling ---------------------------------------------------------
 
+    def _working_hours(self, now):
+        """(working now?, timestamp of the next switch or None)"""
+        settings = self.settings
+        start, end = settings["hours"]
+        if not settings["hours_on"] or (start, end) == (0, 24):
+            return True, None
+        today = time.localtime(now)
+
+        def at(hour, day=0):
+            return time.mktime((today.tm_year, today.tm_mon, today.tm_mday + day,
+                                int(hour), round(hour % 1 * 60), 0, 0, 0, -1))
+        if now < at(start):
+            return False, at(start)
+        return (True, at(end)) if now < at(end) else (False, at(start, 1))
+
     def _due(self):
         """(command, timestamp) of the next automatic change, or None."""
+        if self.state.get("power") == "off":
+            return None
+        working, switch = self._working_hours(time.time())
+        if self.state.get("asleep"):
+            return ("wake", self._retry_at) if working else ("wake", switch)
+        if not working:
+            return "sleep", self._retry_at
+        due = self._due_picture()
+        return ("sleep", switch) if switch and (not due or switch < due[1]) else due
+
+    def _due_picture(self):
         state, playlist = self.state, self.playlist
-        if state.get("power") == "off" or state.get("paused") or not playlist:
+        if state.get("paused") or not playlist:
             return None
         now, settings = time.time(), self.settings
         current = state.get("plugin")
@@ -231,7 +267,8 @@ class Engine:
     def _loop(self):
         try:
             imaging.warm_up()
-            if self.state.get("dirty") and self.state.get("power") != "off":
+            if self.state.get("dirty") and self.state.get("power") != "off" \
+                    and not self.state.get("asleep") and self._working_hours(time.time())[0]:
                 # Power was lost in the middle of a refresh.
                 self._queue.insert(0, ("redraw", None))
         except Exception:
@@ -270,9 +307,24 @@ class Engine:
     def _run(self, name, argument):
         current = self.state.get("plugin")
         if name == "off":
-            self._turn_off()
+            if not self.state.get("asleep"):
+                self._blank()
+            self.state.update(power="off", asleep=False, plugin=None, caption="")
+        elif name == "sleep":
+            self._blank()
+            self.state.update(asleep=True)
+        elif name == "wake":
+            source, mode = self._load_source()
+            if self.state.get("paused") and source is not None and source.size == self.canvas_size:
+                self._present(source, mode, force=True)
+            else:
+                self._show_first([current] + self._candidates())
+            self.state.update(asleep=False)
         elif name == "on":
             if self.state.get("power") == "off":
+                if not self._working_hours(time.time())[0]:
+                    self.state.update(power="on", asleep=True)      # already blank
+                    return
                 self.state.update(power="on")
                 self._show_first([self.state.get("last_plugin")] + self._candidates())
         elif name == "show":
@@ -328,6 +380,10 @@ class Engine:
                 raise ValueError(f"render() returned {image.size}, expected {size}")
             self.plugin_errors.pop(plugin.id, None)
             return image
+        except PluginError as error:
+            log.warning("plugin %s: %s", plugin.id, error)
+            self.plugin_errors[plugin.id] = str(error)
+            return None
         except Exception as error:
             log.exception("plugin %s failed", plugin.id)
             self.plugin_errors[plugin.id] = f"{type(error).__name__}: {error}"
@@ -356,11 +412,10 @@ class Engine:
             self._save_png("source.png", source.convert("RGB"))
         self._to_panel(lambda: self.driver.show(packed), picture, digest=digest, comparing=comparing, **changes)
 
-    def _turn_off(self):
+    def _blank(self):
         # Blank first: e-ink keeps its last picture even without power.
         blank = Image.new("RGB", self.canvas_size, "white")
         self._to_panel(self.driver.clear, imaging.convert(blank, "graphic"), digest="blank", comparing=False)
-        self.state.update(power="off", plugin=None, caption="")
 
     def _to_panel(self, draw, picture, **changes):
         """Draw, and only then record it as what the display shows."""

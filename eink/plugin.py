@@ -21,11 +21,15 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from . import fields
+from . import fields, keys
 from .store import JsonStore
 
 log = logging.getLogger(__name__)
 PLUGIN_DIR = Path(__file__).resolve().parent.parent / "plugins"
+
+
+class PluginError(Exception):
+    """A problem to show to the user as it is, such as "This place was not found."."""
 
 
 class Plugin:
@@ -34,6 +38,9 @@ class Plugin:
     mode = "photo"      # "photo" dithers, "graphic" keeps flat ink colours crisp
     settings = []       # see eink/fields.py; builds the form on the website
     enabled_by_default = False
+    key = None          # name of a line in keys.txt, if the plugin needs an API key
+    key_url = ""        # where to get one
+    key_required = True
 
     # --- override these ---
 
@@ -52,6 +59,21 @@ class Plugin:
         """Add Flask routes; they live under /api/plugins/<folder name>/."""
 
     # --- use these ---
+
+    def api_key(self):
+        """The key from keys.txt. Raises an explanation if a required one is missing."""
+        value = keys.get(self.key)
+        if not value and self.key_required:
+            raise PluginError(self.key_note)
+        return value
+
+    @property
+    def key_note(self):
+        """What to tell the user about a missing key, or None."""
+        if not self.key or keys.get(self.key):
+            return None
+        where = f"Get a free one at {self.key_url} and put it in keys.txt, on the line {self.key} ="
+        return f"This plugin needs a key. {where}" if self.key_required else f"Works without a key, but not reliably. {where}"
 
     caption = ""        # set in render(); shown under the preview on the website
 

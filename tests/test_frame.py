@@ -13,9 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PIL import Image
 
-from eink import imaging, panel
+from eink import imaging, keys, net, panel
 from eink.engine import Engine
-from eink.plugin import load_plugins
+from eink.plugin import PluginError, load_plugins
 from eink.web import create_app
 
 HEADERS = {"X-Frame-App": "1"}
@@ -115,6 +115,96 @@ class HolidaysTest(unittest.TestCase):
         self.assertEqual(names["2026-12-24"], "Wigilia")
         self.assertEqual(len(names), 14)
         self.assertEqual(len(holidays(2024)), 13)
+
+
+def weather_answer(code=1003, is_day=1):
+    condition = {"text": "Partly cloudy", "code": code}
+    now = dict(temp_c=-0.4, temp_f=31.3, feelslike_c=-5.2, feelslike_f=22.6, wind_kph=18.4, wind_mph=11.4,
+               humidity=86, is_day=is_day, condition=condition)
+    day = dict(maxtemp_c=2.1, maxtemp_f=35.8, mintemp_c=-4.6, mintemp_f=23.7, daily_chance_of_rain=20,
+               daily_chance_of_snow=70, condition=condition)
+    return {"location": {"name": "Warsaw"}, "current": now, "forecast": {"forecastday": [
+        {"date": f"2026-12-{d}", "day": day, "astro": {"sunrise": "07:44 AM", "sunset": "03:28 PM"}} for d in (26, 27, 28)]}}
+
+
+class OnlinePluginsTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        patch = mock.patch.object(keys, "FILE", Path(temp.name) / "keys.txt")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.plugins, errors = load_plugins(mock.Mock(), temp.name)
+        self.assertEqual(errors, {})
+        keys.prepare(self.plugins.values())
+
+    def fill_in(self, name, value):
+        text = keys.FILE.read_text().replace(f"{name} =", f"{name} = {value}")
+        keys.FILE.write_text(text)
+
+    def test_keys_file(self):
+        self.assertEqual(keys.get("weatherapi"), "")
+        self.fill_in("weatherapi", '"abc=1"')
+        self.assertEqual(keys.get("weatherapi"), "abc=1")
+        before = keys.FILE.read_text()
+        keys.prepare(self.plugins.values())
+        self.assertEqual(keys.FILE.read_text(), before)
+        self.assertEqual(keys.FILE.stat().st_mode & 0o77, 0)
+
+    def test_weather(self):
+        weather = self.plugins["weather"]
+        with self.assertRaisesRegex(PluginError, "keys.txt"):
+            weather.render((800, 480))
+        self.fill_in("weatherapi", "abc")
+        with mock.patch.object(net, "get_json", return_value=weather_answer()) as asked:
+            self.assertEqual(weather.render((800, 480)).size, (800, 480))
+            self.assertEqual(weather.render((480, 800)).size, (480, 800))
+        self.assertEqual(asked.call_count, 1)
+        self.assertEqual(weather.caption, "Warsaw, 0°, Partly cloudy")
+        weather.cache = weather.cache[0], time.time() - 3600, weather.cache[2]
+        with mock.patch.object(net, "get_json", side_effect=net.NetError("offline")):
+            weather.render((800, 480))      # an hour old is still fine
+        bad = net.NetError("x", 401, {"error": {"code": 2006, "message": "API key is invalid."}})
+        with mock.patch.object(net, "get_json", side_effect=bad), self.assertRaisesRegex(PluginError, "not valid"):
+            weather.render((800, 480))
+
+    def test_apod_skips_videos_and_survives_an_outage(self):
+        apod = self.plugins["apod"]
+        with mock.patch.object(net, "get_json", side_effect=net.NetError("down")) as asked:
+            for _ in range(2):
+                with self.assertRaisesRegex(PluginError, "down"):
+                    apod.render((800, 480))
+            self.assertEqual(asked.call_count, 1)       # does not hammer the server
+        file = io.BytesIO()
+        Image.new("RGB", (1000, 900), "navy").save(file, "JPEG")
+        hd = "https://assets.science.nasa.gov/content/dam/science/x/a.jpg?w=8000&h=6000&fit=clip"
+        def api(url, params):
+            if "date" not in params:
+                return {"date": "2026-12-26", "media_type": "video", "url": "https://science.nasa.gov/x/"}
+            self.assertEqual(params["date"], "2026-12-25")
+            return {"date": "2026-12-25", "media_type": "image", "title": "Stars &amp; <b>dust</b>",
+                    "url": "https://science.nasa.gov/x/", "hdurl": hd}
+        apod.next_check = 0
+        with mock.patch.object(net, "get_json", side_effect=api), \
+                mock.patch.object(net, "download", return_value=file.getvalue()) as download:
+            apod.render((800, 480))
+            apod.next_check = 0
+            apod.render((480, 800))
+        download.assert_called_once_with("https://assets.science.nasa.gov/dynamicimage/assets/science/x/a.jpg?w=1600&h=1200&fit=clip")
+        # Without a small version it takes the original; if that is unusable, no crash.
+        with mock.patch.object(net, "download", side_effect=[net.NetError("x", 404), file.getvalue()]):
+            self.assertEqual(apod._download(hd).size, (1000, 900))
+        with mock.patch.object(net, "download", side_effect=[b"junk", net.NetError("big", 413)]):
+            self.assertIsNone(apod._download(hd))
+        self.assertEqual(apod.caption, "Stars & dust (2026-12-25)")
+        apod.next_check = 0
+        with mock.patch.object(net, "get_json", side_effect=net.NetError("down")):
+            apod.render((800, 480))
+
+    def test_errors_do_not_leak_the_key(self):
+        with self.assertRaises(net.NetError) as caught:
+            net.download("http://127.0.0.1:9/x", {"key": "SECRET"})
+        self.assertNotIn("SECRET", str(caught.exception))
 
 
 class WaveshareDriverTest(unittest.TestCase):
@@ -308,6 +398,37 @@ class FrameTest(unittest.TestCase):
         self.idle(3)
         self.assertEqual(self.driver.shown[2], self.driver.shown[0])
         self.assertEqual(self.engine.status()["caption"], "a")
+
+    def test_working_hours(self):
+        self.engine.save_settings({"hours_on": True, "hours": [5, 10.5]})
+        at = lambda day, hour, minute=0: time.mktime((2026, 6, day, hour, minute, 0, 0, 0, -1))
+        for now, expected in ((at(1, 4, 59), (False, at(1, 5))), (at(1, 5), (True, at(1, 10, 30))),
+                              (at(1, 10, 30), (False, at(2, 5)))):
+            self.assertEqual(self.engine._working_hours(now), expected)
+        self.engine.save_settings({"hours": [0, 24]})
+        self.assertEqual(self.engine._working_hours(at(1, 0)), (True, None))
+        self.call("PUT", "/api/settings", 400, json={"hours": [10, 5]})
+
+    def test_sleeps_and_wakes(self):
+        self.upload("black")
+        self.idle(1)
+        hour = time.localtime().tm_hour
+        closed = [hour + 2, 24] if hour < 12 else [0, hour - 2]
+        self.call("PUT", "/api/settings", json={"hours_on": True, "hours": closed})
+        self.idle(2)
+        self.assertEqual(self.driver.shown[1], "clear")
+        status = self.engine.status()
+        self.assertTrue(status["asleep"])
+        self.assertEqual(status["next_change"]["action"], "wake")
+        self.call("POST", "/api/command/next", 400, json={})
+        self.call("PUT", "/api/settings", json={"look": "exact", "rotation": 180})
+        self.command("off")
+        self.command("on")
+        self.idle(2)        # still asleep, nothing drawn
+        self.call("PUT", "/api/settings", json={"hours_on": False})
+        self.idle(3)
+        self.assertFalse(self.engine.status()["asleep"])
+        self.assertEqual(self.driver.shown[2], b"\x00" * 192000)
 
     def test_bad_input(self):
         self.assertEqual(self.http.post("/api/command/next", json={}).status_code, 403)
