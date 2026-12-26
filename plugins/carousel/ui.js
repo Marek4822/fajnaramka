@@ -1,6 +1,4 @@
 // The photos' own part of the Plugins page: upload, look, crop, show, delete.
-const MAX_SIDE = 1600;
-
 const css = `
 .drop { display: grid; justify-items: center; gap: .6rem; padding: 1.5rem; border: 2px dashed var(--line); border-radius: 10px; text-align: center; }
 .drop.over { border-color: var(--accent); }
@@ -12,30 +10,8 @@ const css = `
 .photo div { display: flex; gap: .35rem; }
 .photo button { flex: 1 1 auto; font-size: .8125rem; padding: .3rem .2rem; }`;
 
-// Phones take 12+ megapixel photos. Shrinking them here makes uploads quick and
-// saves the Pi the work. If the browser cannot read the file, the Pi gets the original.
-async function shrink(file) {
-  try {
-    const image = await createImageBitmap(file, { imageOrientation: "from-image" });
-    const scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
-    if (scale === 1 && file.size < 2e6) return file;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(image.width * scale);
-    canvas.height = Math.round(image.height * scale);
-    const context = canvas.getContext("2d");
-    context.fillStyle = "#fff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.imageSmoothingQuality = "high";
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    image.close();
-    return await new Promise((done) => canvas.toBlob((blob) => done(blob || file), "image/jpeg", 0.95));
-  } catch {
-    return file;
-  }
-}
-
 export default async function mount(root, tools) {
-  const { base, api, el, toast, attempt, poll } = tools;
+  const { base, api, el, toast, attempt, poll, shrink } = tools;
   const picker = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
   const button = el("button", { textContent: "Add pictures", className: "primary", onclick: () => picker.click() });
   const hint = el("span", { className: "muted small", textContent: "or drop them here" });

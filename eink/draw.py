@@ -57,9 +57,9 @@ def runs(words, size, weight=NORMAL, italic=False):
             for part in EMOJI.split(words) if part]
 
 
-def wrap_runs(words, size, width):
+def wrap_runs(words, size, width, weight=NORMAL):
     """Lines of text that may have emoji. Words that are too long are cut."""
-    length = lambda line: sum(face.getlength(part) for part, face, _ in runs(line, size))
+    length = lambda line: sum(face.getlength(part) for part, face, _ in runs(line, size, weight))
     lines = [""]
     for word in words.split():
         longer = f"{lines[-1]} {word}".strip()

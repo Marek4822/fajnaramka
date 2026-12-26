@@ -322,6 +322,26 @@ class OnlinePluginsTest(unittest.TestCase):
             self.assertLess(abs((found - known).total_seconds()), 30 * 60, known)
         self.assertEqual([phase_number(a) for a in (359, 3, 45, 90, 120, 180, 200, 268, 300)], [0, 0, 1, 2, 3, 4, 5, 6, 7])
 
+    def test_guest_wifi(self):
+        import hashlib
+        from plugins.wifi import address, qr
+        # Both were read by a real QR reader (zxing), as were 30 others.
+        for words, known in (("WIFI:T:WPA;S:Home;P:long-password;;", "283e084922ee"), ("x" * 200, "02554d32e7b4")):
+            self.assertEqual(hashlib.sha1(repr(qr.make(words.encode())).encode()).hexdigest()[:12], known)
+        with self.assertRaises(ValueError):
+            qr.make(b"x" * 332)
+        self.assertEqual(address('a;b', 'c:"\\', True), 'WIFI:T:WPA;S:a\\;b;P:c\\:\\"\\\\;H:true;;')
+        self.assertEqual(address("Home", None, False), "WIFI:T:nopass;S:Home;;")
+        wifi = self.plugins["wifi"]
+        for options, problem in (({}, "name"), ({"network": "Home", "password": "short"}, "password")):
+            wifi.save_options(options)
+            with self.assertRaisesRegex(PluginError, problem):
+                wifi.render((800, 480))
+        for options in ({"security": "nopass"}, {"security": "WPA", "password": "ż" * 63, "network": "ó" * 32}, {"written": False}):
+            wifi.save_options(options)
+            for size in ((800, 480), (480, 800)):
+                self.assertTrue(imaging.is_ready_made(wifi.render(size)))
+
     def test_moonrise_and_place(self):
         from plugins.moon.phase import UTC, next_crossing, position
         # Published by the US Naval Observatory
@@ -436,6 +456,7 @@ class FrameTest(unittest.TestCase):
         self.engine.plugins, errors = load_plugins(self.engine, self.temp.name)
         self.assertEqual(errors, {})
         self.http = create_app(self.engine, errors, Event()).test_client()
+        self.engine.state.update(cleaned_at=time.time())       # not in the middle of a test at night
         self.engine.start()
         self.addCleanup(self.engine.stop)
 
@@ -849,6 +870,97 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(engine._due()[0], "refresh")
         clock.next_refresh = lambda rendered: 1 / 0                    # must not stop the frame
         self.assertEqual(engine._due()[1], engine.state["rendered_at"] + 900)
+
+    def day(self, date, words="Hi", expect=200, id="", **more):
+        return self.call("POST", f"/api/plugins/special/days{id and '/' + id}", expect,
+                         data={"date": str(date), "words": words, "yearly": "no", **more})
+
+    def test_special_day_comes_and_goes_by_itself(self):
+        today, day = datetime.date.today(), datetime.timedelta(days=1)
+        special = self.engine.plugins["special"]
+        self.upload("black")
+        self.idle(1)
+        self.day(today + day, "Tomorrow")
+        self.assertIn("special", self.engine.active_plugins)          # turned on by itself
+        self.command("next")
+        self.idle(1)                                                  # not today, so still the same photo
+        self.assertEqual(self.engine._candidates(), [self.engine.playlist[0]])
+        self.call("POST", "/api/command/show", 400, json={"item": "special"})
+        with mock.patch.object(special, "today", return_value=special.days):       # midnight
+            self.engine.wake()
+            self.idle(2)
+            status = self.engine.status()
+            self.assertEqual((status["caption"], status["next_item"], status["today_only"]), ("Tomorrow", "special", True))
+            self.command("next")
+            self.idle(2)                                              # nothing else today
+            self.call("POST", "/api/command/show", json={"item": self.engine.playlist[0]})
+            self.idle(3)                                              # but by hand it is possible, for its normal time
+            self.assertGreater(self.engine._due()[1], time.time() + 3000)
+            self.command("next")
+            self.idle(4)
+            self.assertEqual(self.engine.status()["caption"], "Tomorrow")
+        self.engine.wake()                                            # midnight again
+        self.idle(5)
+        self.assertEqual(self.engine.status()["caption"], "a")
+        self.call("PUT", "/api/plugins/special/settings", json={"when": "turns"})
+        with mock.patch.object(special, "today", return_value=special.days):
+            self.assertEqual(self.engine.today_only, [])
+            self.assertEqual(self.engine._candidates()[0], "special")
+        self.day(today, "Today")
+        self.call("PUT", "/api/plugins/special/settings", json={"when": "only"})
+        with mock.patch.object(special, "_page", side_effect=OSError("damaged")):   # then rather something else
+            self.engine._show_first(self.engine._candidates())
+            self.assertEqual(self.engine.state["caption"], "a")
+
+    def test_special_days_list(self):
+        from plugins.special import next_date
+        today = datetime.date.today()
+        for date, words in (("", "x"), ("2026-02-30", "x"), (today, " "), (today, "x" * 201), ("2020-01-01", "x")):
+            self.day(date, words, 400)
+        photo = io.BytesIO()
+        Image.new("RGB", (900, 700), "navy").save(photo, "PNG")
+        days = self.day("1990-02-28", "", yearly="yes", file=(io.BytesIO(photo.getvalue()), "a.png"))["days"]
+        folder = self.engine.plugins["special"].folder
+        self.assertEqual([p.name for p in folder.iterdir()], [days[0]["photo"]])
+        self.assertEqual(self.http.get(f"/api/plugins/special/photos/{days[0]['photo']}").status_code, 200)
+        changed = self.day("1990-02-28", "Happy birthday! \U0001F382", id=days[0]["id"], yearly="yes", photo="keep")["days"][0]
+        self.assertEqual((changed["photo"], changed["words"][:5]), (days[0]["photo"], "Happy"))
+        for query in ("", f"&date=2027-03-01&words=draft&day={changed['id']}&photo=keep", "&date=2027-03-01&words=" + "long+" * 40):
+            self.assertEqual(self.http.get(f"/api/preview/item.png?id=special{query}").status_code, 200, query)
+        picture = lambda query: self.http.get(f"/api/preview/item.png?id=special&date=2027-03-01&words=a&day={changed['id']}{query}").data
+        self.assertNotEqual(picture("&photo=keep"), picture(""))
+        self.assertEqual(self.http.get("/api/preview/item.png?id=special&date=&words=x").status_code, 400)
+        self.day("1990-02-28", "Words", id=changed["id"], yearly="yes")
+        self.assertEqual(list(folder.iterdir()), [])
+        self.day("1990-02-28", id="gone", yearly="yes", expect=400)
+        self.assertEqual(self.call("DELETE", f"/api/plugins/special/days/{changed['id']}")["days"], [])
+        leap, date = {"date": "2024-02-29", "yearly": True}, datetime.date
+        self.assertEqual(next_date(leap, date(2027, 1, 1)), date(2027, 2, 28))
+        self.assertEqual(next_date(leap, date(2027, 3, 1)), date(2028, 2, 29))
+        self.assertEqual(next_date({"date": "2026-12-26", "yearly": False}, date(2026, 12, 27)), None)
+
+    def test_cleans_the_screen(self):
+        self.upload("white")
+        self.idle(1)
+        engine, black = self.engine, b"\x00" * 192000
+        before = engine.state["cleaned_at"]
+        self.command("clean")
+        self.idle(4)
+        self.assertEqual(self.driver.shown[1:], [black, "clear", b"\x11" * 192000])
+        self.assertGreater(engine.state["cleaned_at"], before)
+        self.assertEqual(engine.status()["caption"], "a")
+        at = lambda day, hour, minute=0: time.mktime((2026, 6, day, hour, minute, 0, 0, 0, -1))
+        for now, cleaned, expected in ((at(2, 1), at(1, 3), at(2, 3)), (at(2, 3, 1), at(1, 3), at(2, 3)),
+                                       (at(2, 3, 5), at(2, 3, 1), at(3, 3)), (at(2, 12), at(1, 3), at(3, 3))):
+            engine.state.update(cleaned_at=cleaned)
+            with mock.patch("eink.engine.time.time", return_value=now):
+                self.assertEqual(engine._due_cleaning(), ("clean", expected))
+        engine.state.update(cleaned_at=time.time() - 23 * 3600)
+        hour = time.localtime().tm_hour
+        self.call("PUT", "/api/settings", json={"hours_on": True, "hours": [hour + 2, 24] if hour < 12 else [0, hour - 2]})
+        self.idle(6)            # black and white before going to sleep
+        self.assertEqual(self.driver.shown[4:], [black, "clear"])
+        self.assertTrue(engine.status()["asleep"])
 
     def test_sleeps_and_wakes(self):
         self.upload("black")

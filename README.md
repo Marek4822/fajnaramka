@@ -79,6 +79,7 @@ Restart the app, then turn the plugin on under Plugins. The settings form is mad
 | `items()`, `render_item(item, size)` | For several things in one plugin, each with its own place in the carousel. See `plugins/carousel`. |
 | `preview(size, values)` | The preview on the plugin's page. Only needed to show unsaved input, see `plugins/note`. |
 | `self.redraw(item)` | Renders again if it is on the display, for example after a change on the website. |
+| `wish()` | `"skip"` when there is nothing to show today, `"only"` to have the day for itself. See `plugins/special`. |
 | `next_refresh(rendered)` | When to render again, if the plugin knows better than the user's setting. See `plugins/clock`. |
 | `self.dither(photo)` | Puts a photo inside a `"graphic"` plugin. |
 | `eink/draw.py` | Fonts, text that fits, and cards for the light style. |

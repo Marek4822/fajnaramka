@@ -283,7 +283,7 @@ function tick() {
   else if (change) {
     const left = change.at - now;
     const what = change.action === "wake" ? "Wakes up in" : change.action === "sleep" ? "Goes to sleep in"
-      : change.action === "refresh" ? "Refreshes in" : status.next_item === status.item || !status.next_name
+      : change.action === "refresh" ? "Refreshes in" : change.action === "clean" ? "Cleans the screen in" : status.next_item === status.item || !status.next_name
       ? "Checks again in" : `Next: ${status.next_name}, in`;
     line = left > 0 ? `${what} ${duration(left)}` : "Any moment now…";
     progress = 1 - left / Math.max(change.at - (status.started || status.shown_at || now), 1);
@@ -329,12 +329,12 @@ async function saveSettings(values) {
 // The next few items, on the first page.
 let nextFor;
 async function showNext(again = false) {
-  if ($("#now").hidden || !status || (!again && nextFor === `${status.item} ${status.next_item}`)) return;
-  nextFor = `${status.item} ${status.next_item}`;
+  if ($("#now").hidden || !status || (!again && nextFor === `${status.item} ${status.next_item} ${status.today_only}`)) return;
+  nextFor = `${status.item} ${status.next_item} ${status.today_only}`;
   const { on } = await api("GET", "/api/carousel").catch(() => ({ on: [] }));
   const place = on.findIndex((item) => item.id === status.next_item);
   const next = [...on.slice(place), ...on.slice(0, place)].filter((item) => item.id !== status.item).slice(0, 4);
-  $("#next-up").hidden = place < 0 || !next.length;
+  $("#next-up").hidden = status.today_only || place < 0 || !next.length;
   $("#next-items").replaceChildren(...next.map((item) =>
     el("button", { type: "button", title: "Preview", onclick: () => previewItem(item.id, item.name) },
       el("span", { className: "shot" }, itemPicture(item)), el("b", { textContent: item.name }))));
@@ -571,7 +571,30 @@ $("#shuffle").onclick = () => {
 
 // --- plugins --------------------------------------------------------------------
 
-const tools = (plugin) => ({ base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll, refresh: () => showPlugins(plugin.id),
+// Phones take 12+ megapixel photos. Shrinking them here makes uploads quick and
+// saves the Pi the work. If the browser cannot read the file, the Pi gets the original.
+const PHOTO_SIDE = 1600;
+async function shrink(file) {
+  try {
+    const image = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, PHOTO_SIDE / Math.max(image.width, image.height));
+    if (scale === 1 && file.size < 2e6) return file;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close();
+    return await new Promise((done) => canvas.toBlob((blob) => done(blob || file), "image/jpeg", 0.95));
+  } catch {
+    return file;
+  }
+}
+
+const tools = (plugin) => ({ base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll, shrink, refresh: () => showPlugins(plugin.id),
   preview: (values) => { if (cardPreview?.id === plugin.id) cardPreview.update(values); }, previewItem });
 const pluginUis = new Map();      // kept, so an upload goes on while you look around
 

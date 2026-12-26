@@ -77,6 +77,11 @@ class Plugin:
         None: as often as the user chose under "Update plugins every". math.inf: never."""
         return None
 
+    def wish(self):
+        """For a plugin that depends on the date: "normal", "skip" (nothing to show today)
+        or "only" (nothing else today). Asked often, so it has to be quick."""
+        return "normal"
+
     def routes(self, blueprint):
         """Add Flask routes; they live under /api/plugins/<folder name>/."""
 

@@ -59,13 +59,17 @@ HOURS = [
                  help="Type a time or drag. Pick a day to give it its own hours; a dot marks those. "
                       "Outside these hours the display is blank and asleep."),
     fields.days("hours_by_day", "Hours of single days"),
+    fields.toggle("clean", "Clean the screen every night", default=True,
+                  help="Turns the whole screen black and then white, so old pictures leave no shadow. Happens once a day "
+                       "before the display goes to sleep, or at 3:00 if it has no working hours."),
 ]
 ALL_SETTINGS = TIMING + PICTURE + MOUNTING + HOURS
 
-COMMANDS = {"next", "refresh", "redraw", "show", "test", "compare", "off", "on"}
+COMMANDS = {"next", "refresh", "redraw", "show", "test", "compare", "off", "on", "clean"}
 
 
 MOST_ITEMS = 1000
+CLEAN_AT = 3                # o'clock, for a display that never sleeps
 
 
 def item_of(id):
@@ -154,6 +158,22 @@ class Engine:
     def active_plugins(self):
         """Ids of the plugins with something in the carousel, in order."""
         return list(dict.fromkeys(plugin_of(id) for id in self.playlist))
+
+    def _wish(self, id):
+        try:
+            return self._plugin(id).wish()
+        except Exception as error:
+            log.error("plugin %s: wish failed: %s", id, error)
+            return "normal"
+
+    @property
+    def today_only(self):
+        """The items that want this day for themselves."""
+        return [id for id in self.playlist if self._wish(id) == "only"]
+
+    def _day_changed(self):
+        """Has a day with something special just begun or ended?"""
+        return self.today_only != self.state.get("today_only", [])
 
     def carousel(self):
         """(items in the carousel, items left out), for the website."""
@@ -266,6 +286,10 @@ class Engine:
                 raise ValueError("The display is asleep now. You can change its hours in Settings.")
             if name == "show" and not self._matching(argument):
                 raise ValueError("Add it to the carousel first.")
+            if name == "show" and all(self._wish(id) == "skip" for id in self._matching(argument)):
+                raise ValueError("Today is not its day. Look at the preview instead.")
+            if name == "clean" and not self.state.get("item"):
+                raise ValueError("There is nothing on the display yet.")
             if name == "compare" and (self.state.get("source_mode") != "photo"
                                       or self._plugin(self.state.get("item")) is None):
                 raise ValueError("Put a photo on the display first.")
@@ -304,6 +328,7 @@ class Engine:
             "queued": queued,
             "error": self.error,
             "nothing_to_show": self.nothing_to_show,
+            "today_only": bool(self.today_only),
             "item": item,
             "plugin": plugin.id if plugin else None,
             "plugin_name": name,
@@ -395,8 +420,19 @@ class Engine:
             return ("wake", self._retry_at) if working else ("wake", switch)
         if not working:
             return "sleep", self._retry_at
-        due = self._due_picture()
-        return ("sleep", switch) if switch and (not due or switch < due[1]) else due
+        due = [self._due_picture(), switch and ("sleep", switch), None if switch else self._due_cleaning()]
+        return min(filter(None, due), key=lambda job: job[1], default=None)
+
+    def _due_cleaning(self):
+        """For a display that never sleeps: at night, or within the hour after that."""
+        if not self.settings["clean"] or not self.state.get("item"):
+            return None
+        now = time.time()
+        today = time.localtime(now)
+        at = lambda day: time.mktime((today.tm_year, today.tm_mon, today.tm_mday + day, CLEAN_AT, 0, 0, 0, 0, -1))
+        if at(0) <= now < at(0) + HOUR and self.state.get("cleaned_at", 0) < at(0):
+            return "clean", max(at(0), self._retry_at)
+        return "clean", at(0) if now < at(0) else at(1)
 
     def _due_picture(self):
         state, playlist = self.state, self.playlist
@@ -405,7 +441,9 @@ class Engine:
         now, settings = time.time(), self.settings
         current = state.get("item")
         since, rendered = state.get("plugin_since", 0), state.get("rendered_at", 0)
-        if current != TEST_CARD and current not in playlist:
+        if all(self._wish(id) == "skip" for id in playlist):
+            return None
+        if self._day_changed() or (current != TEST_CARD and (current not in playlist or self._wish(current) == "skip")):
             due = ("next", 0)
         elif max(since, rendered) > now + 5:    # clock went backwards (a Pi has no battery clock)
             due = ("refresh" if current in playlist else "next", 0)
@@ -426,7 +464,7 @@ class Engine:
 
     def _matching(self, id):
         """This place in the carousel, or else the places with this item or plugin, next one first."""
-        places = self._candidates()
+        places = self._from_current(self.playlist)
         return [id] if id in places else [place for place in places if id in (item_of(place), plugin_of(place))]
 
     def _next_refresh(self, current, rendered, settings):
@@ -441,12 +479,23 @@ class Engine:
         return rendered + settings["refresh"] if settings["refresh"] else None
 
     def _candidates(self):
-        """Playlist starting after the current item and wrapping around to it."""
-        playlist, current = self.playlist, self.state.get("last_item")
+        """What can be shown next, best one first."""
+        playlist = [id for id in self._from_current(self.playlist) if self._wish(id) != "skip"]
+        only = self.today_only
+        # The others only in case the special ones have no picture.
+        return sorted(playlist, key=lambda id: id not in only) if only else playlist
+
+    def _from_current(self, playlist):
+        """The items starting after the current one and wrapping around to it."""
+        current = self.state.get("last_item")
         if current in playlist:
             i = playlist.index(current) + 1
             return playlist[i:] + playlist[:i]
         return playlist
+
+    def _first(self, id):
+        """This one if possible, or else the next. Not on the morning of a special day."""
+        return ([] if self._day_changed() else [id]) + self._candidates()
 
     def _loop(self):
         try:
@@ -495,6 +544,9 @@ class Engine:
                 self._blank()
             self.state.update(power="off", asleep=False, item=None, caption="")
         elif name == "sleep":
+            if self.settings["clean"] and current and time.time() - self.state.get("cleaned_at", 0) > 20 * HOUR:
+                self._black()
+                self.state.update(cleaned_at=time.time())
             self._blank()
             self.state.update(asleep=True)
         elif name == "wake":
@@ -502,7 +554,7 @@ class Engine:
             if self.state.get("paused") and source is not None and source.size == self.canvas_size:
                 self._present(source, mode, force=True)
             else:
-                self._show_first([current] + self._candidates())
+                self._show_first(self._first(current))
             self.state.update(asleep=False)
         elif name == "on":
             if self.state.get("power") == "off":
@@ -510,19 +562,24 @@ class Engine:
                     self.state.update(power="on", asleep=True)      # already blank
                     return
                 self.state.update(power="on")
-                self._show_first([self.state.get("last_item")] + self._candidates())
+                self._show_first(self._first(self.state.get("last_item")))
         elif name == "show":
             self._show_first(self._matching(argument))
         elif name == "next":
             self._show_first(self._candidates())
         elif name == "refresh":
-            self._show_first([current] + self._candidates(), keep_turn=True)
+            self._show_first(self._first(current), keep_turn=True)
         elif name == "redraw":
             source, mode = self._load_source()
             if source is None or source.size != self.canvas_size:
                 self._run("refresh", None)
             else:
                 self._present(source, mode, force=True)
+        elif name == "clean":
+            self._black()
+            self._blank()
+            self._run("redraw", None)
+            self.state.update(cleaned_at=time.time())
         elif name == "compare":
             source, _ = self._load_source()
             if source is None:
@@ -537,7 +594,7 @@ class Engine:
 
     def _show_first(self, ids, keep_turn=False):
         """Show the first item in `ids` that has a picture."""
-        previous = self.state.get("item")
+        previous, today_only = self.state.get("item"), self.today_only
         for id in dict.fromkeys(ids):
             plugin = self._plugin(id)
             if plugin is None or id not in self.playlist:
@@ -547,7 +604,7 @@ class Engine:
                 continue
             self._present(image, plugin.mode)
             now = time.time()
-            changes = dict(item=id, last_item=id, caption=caption, rendered_at=now)
+            changes = dict(item=id, last_item=id, caption=caption, rendered_at=now, today_only=today_only)
             if not (keep_turn and id == previous):
                 changes["plugin_since"] = now
             self.state.update(changes)
@@ -603,6 +660,12 @@ class Engine:
         # Blank first: e-ink keeps its last picture even without power.
         blank = Image.new("RGB", self.canvas_size, "white")
         self._to_panel(self.driver.clear, imaging.convert(blank, "graphic"), digest="blank", comparing=False)
+
+    def _black(self):
+        """With white after it, this moves all the ink once, which takes away the shadow of old pictures."""
+        black = imaging.convert(Image.new("RGB", self.canvas_size, "black"), "graphic")
+        self._to_panel(lambda: self.driver.show(imaging.pack(black if black.width == WIDTH else black.transpose(
+            Image.Transpose.ROTATE_90))), black, digest="black", comparing=False)
 
     def _to_panel(self, draw, picture, **changes):
         """Draw, and only then record it as what the display shows."""
