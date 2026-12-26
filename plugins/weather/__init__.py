@@ -1,26 +1,31 @@
 """Weather now and for three days, from https://www.weatherapi.com/docs/"""
 import datetime
 import time
+from functools import lru_cache
+from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from eink import net
 from eink.fields import select, text
 from eink.plugin import Plugin, PluginError
 
-from .icons import BLACK, BLUE, WHITE, YELLOW, draw_icon
-from .scene import draw_scene
+from .icons import BLACK, KINDS, WHITE, YELLOW, draw_icon
 
 API = "https://api.weatherapi.com/v1/forecast.json"
-RED = (255, 0, 0)
 FRESH = 10 * 60             # ask again after this long
 STILL_USABLE = 3 * 3600     # without internet, show the last answer this long
+RED = (255, 0, 0)
+FONT = str(Path(__file__).with_name("Inter.ttf"))
+THIN, NORMAL, BOLD = 250, 500, 650
 
 WORDS = {
-    "en": {"days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], "today": "Today",
-           "feels": "Feels like", "wind": "Wind", "humidity": "Humidity", "sunrise": "Sunrise", "sunset": "Sunset", "next": "Next 24 hours"},
-    "pl": {"days": ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"], "today": "dzisiaj",
-           "feels": "Odczuwalna", "wind": "Wiatr", "humidity": "Wilgotność", "sunrise": "Wschód", "sunset": "Zachód", "next": "Najbliższe 24 godziny"},
+    "en": {"days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "today": "Today", "now": "Now",
+           "hours": "HOURLY FORECAST", "next": "3-DAY FORECAST", "high": "H", "low": "L",
+           "feels": "FEELS LIKE", "wind": "WIND", "humidity": "HUMIDITY", "sunrise": "SUNRISE", "sunset": "SUNSET"},
+    "pl": {"days": ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."], "today": "Dziś", "now": "Teraz",
+           "hours": "PROGNOZA GODZINOWA", "next": "PROGNOZA NA 3 DNI", "high": "Maks.", "low": "Min.",
+           "feels": "ODCZUWALNA", "wind": "WIATR", "humidity": "WILGOTNOŚĆ", "sunrise": "WSCHÓD", "sunset": "ZACHÓD"},
 }
 PROBLEMS = {    # https://www.weatherapi.com/docs/error-codes/
     1002: "The key is missing. Put it in keys.txt, on the line weatherapi =",
@@ -38,7 +43,6 @@ class Weather(Plugin):
     key = "weatherapi"
     key_url = "https://www.weatherapi.com/signup.aspx"
     settings = [
-        select("style", "Style", [("scene", "Illustrated"), ("simple", "Simple")]),
         text("place", "Place", default="Warsaw", max_length=100,
              help="A city, a postcode, or coordinates such as 52.23,21.01"),
         select("language", "Language", [("en", "English"), ("pl", "Polski")]),
@@ -76,14 +80,154 @@ class Weather(Plugin):
         if not place:
             raise PluginError("Fill in a place first.")
         answer = self._forecast(place, options["language"])
-        image = Image.new("RGB", size, "white")
-        self.draw = draw = ImageDraw.Draw(image)
-        draw.fontmode = "1"     # no grey edges: the panel has no grey ink
-        now = answer["current"]
-        self.caption = f"{answer['location']['name']}, {self._degrees(now, 'temp')}, {now['condition']['text'].strip()}"
-        layout = self._illustrated if options["style"] == "scene" else self._simple
-        layout(draw, size, answer, WORDS[options["language"]])
+        words = WORDS[options["language"]]
+        now, days = answer["current"], answer["forecast"]["forecastday"][:3]
+        name, condition = answer["location"]["name"], now["condition"]["text"].strip()
+        self.caption = f"{name}, {self._degrees(now, 'temp')}, {condition}"
+
+        night = not now.get("is_day", 1)
+        clear = KINDS.get(now["condition"]["code"]) in ("sun", "partly")
+        # How dark the sky is at the top and at the bottom, and the cards on it.
+        top, bottom, card = (1, 0.7, 0.55) if night else (0, 0.3, 0.6) if clear else (0.35, 0.6, 0.85)
+        image = shade(size, top, bottom)
+        self.card_fill = shade(size, card, card)
+        self.image, self.draw = image, ImageDraw.Draw(image)
+        self.draw.fontmode = "1"    # no in-between colours: the panel has only six inks
+
+        if size[0] > size[1]:
+            self._summary(150, 0, name, now, condition, days[0], words)
+            self._details([(16, 262, 144, 358), (156, 262, 284, 358), (16, 370, 144, 466), (156, 370, 284, 466)],
+                          now, days[0], words)
+            self._hours((298, 14, 786, 214), answer, days, words, 8)
+            self._days((298, 226, 786, 466), now, days, words)
+        else:
+            self._summary(240, 10, name, now, condition, days[0], words)
+            self._hours((14, 268, 466, 440), answer, days, words, 7)
+            self._days((14, 452, 466, 668), now, days, words)
+            self._details([(14 + 115 * i, 680, 121 + 115 * i, 786) for i in range(4)], now, days[0], words)
+        image, self.image, self.draw, self.card_fill = self.image, None, None, None
         return image
+
+    # --- parts ---
+
+    def _summary(self, middle, top, name, now, condition, today, words):
+        self._text((middle, top + 36), name, 30, 270, "mm")
+        # Centred on the number, so the degree sign hangs out to the right.
+        number = self._degrees(now, "temp")[:-1]
+        self._text((middle, top + 116), number, 118, 230, "mm", THIN)
+        half = self.draw.textlength(number, font(118, THIN)) / 2
+        self._text((middle + half + 2, top + 116), "°", 118, 100, "lm", THIN)
+        lines = self._wrap(condition, font(20, NORMAL), 272)
+        if len(lines) == 1:
+            self._text((middle, top + 190), condition, 22, 272, "mm")
+        else:
+            self._text((middle, top + 182), lines[0], 20, 272, "mm")
+            self._text((middle, top + 206), lines[1], 20, 272, "mm")
+        self._text((middle, top + (222 if len(lines) == 1 else 235)), f"{words['high']} {self._degrees(today['day'], 'maxtemp')}   "
+                                        f"{words['low']} {self._degrees(today['day'], 'mintemp')}", 20, 272, "mm")
+
+    def _hours(self, box, answer, days, words, columns):
+        x0, y0, x1, y1 = self._card(box, words["hours"])
+        moment = local_time(answer)
+        start = moment.replace(minute=0, second=0, microsecond=0)
+        hours = {}
+        for day in days:
+            for hour in day.get("hour", []):
+                hours[datetime.datetime.strptime(hour["time"], "%Y-%m-%d %H:%M")] = hour
+        step = (x1 - x0) / columns
+        middle = (y0 + 34 + y1) / 2
+        for i in range(columns):
+            when = start + datetime.timedelta(hours=2 * i)
+            hour = {**answer["current"], **hours.get(when, {})} if i == 0 else hours.get(when)
+            if not hour:
+                break
+            if i == 0:      # what is measured now beats what was forecast for now
+                hour.update(answer["current"])
+            x = x0 + step * (i + 0.5)
+            self._text((x, middle - 50), words["now"] if i == 0 else f"{when.hour:02}", 18, step - 2, "mm", BOLD if i == 0 else NORMAL)
+            code = (hour.get("condition") or {}).get("code")
+            draw_icon(self.draw, code, x, middle - 5, 46, not hour.get("is_day", 1))
+            wet = wet_chance(hour, "")
+            if wet >= 20 and i:
+                self._text((x, middle + 28), f"{wet}%", 14, step - 4, "mm", BOLD, YELLOW)
+            self._text((x, middle + 52), self._degrees(hour, "temp"), 21, step - 2, "mm")
+
+    def _days(self, box, now, days, words):
+        x0, y0, x1, y1 = self._card(box, words["next"])
+        low = min(self._number(day["day"], "mintemp") for day in days)
+        high = max(self._number(day["day"], "maxtemp") for day in days)
+        row = (y1 - y0 - 34) / len(days)
+        left, right = x0 + 238, x1 - 68
+        for i, day in enumerate(days):
+            forecast, y = day["day"], y0 + 34 + row * (i + 0.5)
+            self.draw.line((x0 + 14, y - row / 2, x1 - 14, y - row / 2), fill=WHITE)
+            weekday = words["days"][datetime.date.fromisoformat(day["date"]).weekday()]
+            self._text((x0 + 16, y), words["today"] if i == 0 else weekday, 21, 78, "lm", BOLD)
+            wet = wet_chance(forecast)
+            draw_icon(self.draw, forecast["condition"]["code"], x0 + 130, y - (9 if wet >= 20 else 0), 42)
+            if wet >= 20:
+                self._text((x0 + 130, y + 19), f"{wet}%", 14, 60, "mm", BOLD, YELLOW)
+            self._text((left - 14, y), self._degrees(forecast, "mintemp"), 21, 60, "rm")
+            self._text((x1 - 16, y), self._degrees(forecast, "maxtemp"), 21, 50, "rm")
+            # The bar shows where this day lies between the coldest and warmest of all days.
+            span = max(high - low, 1)
+            at = lambda value: left + (right - left) * min(max((value - low) / span, 0), 1)
+            self.draw.rounded_rectangle((left, y - 4, right, y + 4), 4, fill=BLACK)
+            self._bar(at(self._number(forecast, "mintemp")), at(self._number(forecast, "maxtemp")), y,
+                      forecast["mintemp_c"], forecast["maxtemp_c"])
+            if i == 0:
+                x = at(self._number(now, "temp"))
+                self.draw.ellipse((x - 7, y - 7, x + 7, y + 7), fill=WHITE, outline=BLACK, width=2)
+
+    def _bar(self, x0, x1, y, cold, warm):
+        """White below 5 °C, yellow up to 22 °C, red above."""
+        x1 = max(x1, x0 + 10)
+        mask = Image.new("1", self.image.size)
+        ImageDraw.Draw(mask).rounded_rectangle((x0, y - 4, x1, y + 4), 4, fill=1)
+        colours = Image.new("RGB", self.image.size, WHITE)
+        paint = ImageDraw.Draw(colours)
+        for limit, colour in ((5, YELLOW), (22, RED)):
+            if warm > limit:
+                start = x0 + (x1 - x0) * max(limit - cold, 0) / max(warm - cold, 0.1)
+                paint.rectangle((start, y - 5, x1 + 1, y + 5), fill=colour)
+        self.image.paste(colours, mask=mask)
+
+    def _details(self, boxes, now, today, words):
+        metric = self.options["units"] == "metric"
+        astro = today.get("astro", {})
+        sun = "sunset" if now.get("is_day", 1) else "sunrise"
+        wind = (round(now["wind_kph"]), "km/h") if metric else (round(now["wind_mph"]), "mph")
+        for box, (title, value, unit) in zip(boxes, (
+                (words["feels"], self._degrees(now, "feelslike"), ""), (words["wind"], str(wind[0]), wind[1]),
+                (words["humidity"], f"{now['humidity']}%", ""), (words[sun], clock(astro.get(sun)), ""))):
+            x0, y0, x1, y1 = self._card(box, title)
+            y = (y0 + 28 + y1) / 2
+            self._text((x0 + 12, y), value, 34, x1 - x0 - 20, "lm")
+            if unit:
+                self._text((x0 + 18 + self.draw.textlength(value, font(34, NORMAL)), y + 6), unit, 16, 50, "lm")
+
+    # --- drawing ---
+
+    def _card(self, box, title):
+        mask = Image.new("1", self.image.size)
+        ImageDraw.Draw(mask).rounded_rectangle(box, 18, fill=1)
+        self.image.paste(self.card_fill, mask=mask)
+        self._text((box[0] + 13, box[1] + 18), title, 13, box[2] - box[0] - 22, "lm", BOLD)
+        return box
+
+    def _text(self, position, words, size, width, anchor, weight=NORMAL, colour=WHITE):
+        """One line, made smaller until it fits."""
+        while size > 9 and self.draw.textlength(words, font(size, weight)) > width:
+            size -= 1
+        self.draw.text(position, words, colour, font(size, weight), anchor=anchor)
+
+    def _wrap(self, words, face, width):
+        """One line, or two if it is too long for one."""
+        if self.draw.textlength(words, face) <= width:
+            return [words]
+        parts = words.split()
+        ways = [(" ".join(parts[:i]), " ".join(parts[i:])) for i in range(1, len(parts))]
+        return min(ways, key=lambda way: max(self.draw.textlength(line, face) for line in way), default=[words])
 
     def _degrees(self, source, field):
         return f"{round(self._number(source, field))}°"
@@ -91,161 +235,29 @@ class Weather(Plugin):
     def _number(self, source, field):
         return source[field + ("_c" if self.options["units"] == "metric" else "_f")]
 
-    def _wind(self, now):
-        metric = self.options["units"] == "metric"
-        return f"{round(now['wind_kph'])} km/h" if metric else f"{round(now['wind_mph'])} mph"
 
-    # --- illustrated ---
-
-    def _illustrated(self, draw, size, answer, words):
-        wide = size[0] > size[1]
-        now, days = answer["current"], answer["forecast"]["forecastday"][:3]
-        moment = local_time(answer)
-        astro = days[0].get("astro", {})
-        light, progress = daylight(moment, astro, now.get("is_day", 1))
-        scene = (0, 0, size[0], 310 if wide else 450)
-        draw_scene(draw, scene, now["condition"]["code"], light, progress, now["wind_kph"], now["temp_c"] <= 0)
-
-        self._label((28, 38), answer["location"]["name"], 30, 360)
-        self._label((24, 112), self._degrees(now, "temp"), 104, 330, outline=4)
-        self._label((28, 186), now["condition"]["text"].strip(), 25, 360 if wide else 420)
-        self._label((28, 217), f"{words['feels']} {self._degrees(now, 'feelslike')}   {words['wind']} {self._wind(now)}",
-                    18, 360 if wide else 420, outline=2)
-
-        top = scene[3]
-        draw.rectangle((0, top, size[0], size[1]), fill=WHITE)
-        draw.rectangle((0, top, size[0], top + 3), fill=BLACK)
-        column = 132 if wide else size[0] // 3
-        for i, day in enumerate(days):
-            forecast, x = day["day"], column * i
-            weekday = words["days"][datetime.date.fromisoformat(day["date"]).weekday()]
-            self._text((x + column / 2, top + 24), words["today"] if i == 0 else weekday, BLACK, 17, column - 12, "mm", bold=True)
-            draw_icon(draw, forecast["condition"]["code"], x + column / 2 - 36, top + 36, 72, WHITE)
-            self._text((x + column / 2 - 5, top + 124), self._degrees(forecast, "maxtemp"), RED, 24, 56, "rm", bold=True)
-            self._text((x + column / 2 + 7, top + 125), self._degrees(forecast, "mintemp"), BLUE, 20, 52, "lm")
-            self._drop(x + column / 2 - 22, top + 150)
-            self._text((x + column / 2 - 10, top + 150), f"{wet_chance(forecast)}%", BLUE, 16, 60, "lm")
-            if i or wide:
-                edge = x + column if wide else x
-                draw.line((edge, top + 18, edge, top + 156), fill=BLACK)
-        area = (column * 3 + 14, top + 12, size[0] - 16, size[1] - 6) if wide else (20, top + 172, size[0] - 20, size[1] - 6)
-        self._curve(area, days, moment, words, f"{clock(astro.get('sunrise'))} - {clock(astro.get('sunset'))}")
-
-    def _curve(self, area, days, moment, words, sun_times):
-        """Temperature for the next 24 hours, with the chance of rain or snow below it."""
-        draw, (x0, y0, x1, y1) = self.draw, area
-        self._text((x0, y0 + 11), words["next"], BLACK, 16, (x1 - x0) * 0.55, "lm", bold=True)
-        width = draw.textlength(sun_times, self.font(15))
-        self._text((x1, y0 + 11), sun_times, BLACK, 15, 130, "rm")
-        cx, cy = x1 - width - 15, y0 + 11
-        draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=YELLOW, outline=BLACK, width=2)
-
-        start = moment.replace(minute=0, second=0, microsecond=0)
-        hours = []
-        for day in days:
-            for hour in day.get("hour", []):
-                when = datetime.datetime.strptime(hour["time"], "%Y-%m-%d %H:%M")
-                if start <= when <= start + datetime.timedelta(hours=24):
-                    hours.append((when, self._number(hour, "temp"), wet_chance(hour, "")))
-        if len(hours) < 2:
-            return
-        temps = [temp for _, temp, _ in hours]
-        low, high = min(temps), max(temps)
-        top, floor = y0 + 50, y1 - 22
-        base = floor - 24       # the lowest temperature; the rest is room for the bars
-        xs = [x0 + 14 + (x1 - x0 - 28) * i / (len(hours) - 1) for i in range(len(hours))]
-        ys = [base - (temp - low) / max(high - low, 3) * (base - top) for temp in temps]
-        points = list(zip(xs, ys))
-        draw.polygon(points + [(xs[-1], floor), (xs[0], floor)], fill=YELLOW)
-        half = (xs[1] - xs[0]) / 2 - 1
-        for x, (_, _, wet) in zip(xs, hours):
-            if wet >= 10:
-                draw.rectangle((max(x - half, xs[0]), floor - 34 * wet / 100, min(x + half, xs[-1]), floor), fill=BLUE)
-        draw.line(points, fill=RED, width=4, joint="curve")
-        draw.line((xs[0], floor, xs[-1], floor), fill=BLACK, width=2)
-        for x, (when, _, _) in zip(xs, hours):
-            if when.hour % 6 == 0:
-                draw.line((x, floor, x, floor + 5), fill=BLACK, width=2)
-                self._text((min(max(x, x0 + 18), x1 - 18), floor + 14), f"{when.hour:02}:00", BLACK, 14, 60, "mm")
-        marks = [(temps.index(high), RED)] + ([(temps.index(low), BLUE)] if round(low) != round(high) else [])
-        for i, colour in marks:
-            x, y = points[i]
-            draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=WHITE, outline=colour, width=3)
-            self._text((min(max(x, x0 + 18), x1 - 18), y - 16), f"{round(temps[i])}°", colour, 17, 60, "mm", bold=True)
-
-    def _label(self, position, words, size, width, outline=3):
-        """White words with a black edge, readable on any sky."""
-        while size > 12 and self.draw.textlength(words, self.font(size, True)) > width:
-            size -= 1
-        self.draw.text(position, words, WHITE, self.font(size, True), anchor="lm", stroke_width=outline, stroke_fill=BLACK)
-
-    def _drop(self, x, y):
-        self.draw.polygon([(x, y - 9), (x - 6, y + 1), (x + 6, y + 1)], fill=BLUE)
-        self.draw.ellipse((x - 6, y - 5, x + 6, y + 7), fill=BLUE)
-
-    # --- simple ---
-
-    def _simple(self, draw, size, answer, words):
-        wide = size[0] > size[1]
-        degrees = self._degrees
-        now, days = answer["current"], answer["forecast"]["forecastday"][:3]
-        name, condition = answer["location"]["name"], now["condition"]["text"].strip()
-
-        # Now
-        width, height = (430, size[1]) if wide else (size[0], 400)
-        night = not now.get("is_day", 1)
-        colour = BLACK if night else BLUE
-        draw.rectangle((0, 0, width - 1, height - 1), fill=colour)
-        middle, top = width / 2, (height - 400) / 2
-        self._text((middle, top + 45), name, WHITE, 34, width - 40, "mm", bold=True)
-        draw_icon(draw, now["condition"]["code"], middle - 190, top + 95, 170, colour, night)
-        self._text((middle + 98, top + 180), degrees(now, "temp"), WHITE, 104, 210, "mm", bold=True)
-        self._text((middle, top + 305), condition, WHITE, 28, width - 40, "mm", bold=True)
-        self._text((middle, top + 347), f"{words['feels']} {degrees(now, 'feelslike')}", WHITE, 22, width - 40, "mm")
-
-        # Next days
-        left, top, right = (width, 0, size[0]) if wide else (0, height, size[0])
-        row = 112 if wide else 88
-        for i, day in enumerate(days):
-            y = top + 14 + row * i
-            date = datetime.date.fromisoformat(day["date"])
-            forecast = day["day"]
-            title = words["today"] if i == 0 else words["days"][date.weekday()]
-            icon = 80 if wide else 70
-            draw_icon(draw, forecast["condition"]["code"], left + 18, y + (row - icon) / 2, icon, WHITE)
-            self._text((left + 112, y + row / 2 - 17), title, BLACK, 22, 140, "lm", bold=True)
-            draw.polygon([(left + 120, y + row / 2 + 6), (left + 113, y + row / 2 + 19), (left + 127, y + row / 2 + 19)], fill=BLUE)
-            draw.ellipse((left + 112, y + row / 2 + 12, left + 128, y + row / 2 + 28), fill=BLUE)
-            self._text((left + 136, y + row / 2 + 18), f"{wet_chance(forecast)}%", BLUE, 20, 100, "lm")
-            self._text((right - 24, y + row / 2 - 14), degrees(forecast, "maxtemp"), RED, 32, 110, "rm", bold=True)
-            self._text((right - 24, y + row / 2 + 20), degrees(forecast, "mintemp"), BLUE, 24, 110, "rm")
-            draw.line((left + 20, y + row, right - 20, y + row), fill=BLACK)
-
-        # Details
-        y = top + 14 + row * 3
-        astro = days[0].get("astro", {})
-        details = [(words["wind"], self._wind(now)), (words["humidity"], f"{now['humidity']}%"),
-                   (words["sunrise"], clock(astro.get("sunrise"))), (words["sunset"], clock(astro.get("sunset")))]
-        half = (right - left - 40) / 2
-        line = (size[1] - y) / 2
-        for i, (label, value) in enumerate(details):
-            x, middle = left + 20 + half * (i % 2), y + line * (i // 2) + line / 2
-            self._text((x, middle - 11), label, BLACK, 16, half - 10, "lm")
-            self._text((x, middle + 10), value, BLACK, 20, half - 10, "lm", bold=True)
-
-    def _text(self, position, words, colour, size, width, anchor, bold=False):
-        """One line, made smaller until it fits."""
-        while size > 11 and self.draw.textlength(words, self.font(size, bold)) > width:
-            size -= 1
-        self.draw.text(position, words, colour, self.font(size, bold), anchor=anchor)
+@lru_cache(maxsize=64)
+def font(size, weight):
+    face = ImageFont.truetype(FONT, size)
+    face.set_variation_by_axes([min(max(size, 14), 32), weight])
+    return face
 
 
-def clock(value):
-    """"07:42 AM" -> "07:42", "03:31 PM" -> "15:31"."""
-    try:
-        return datetime.datetime.strptime(value, "%I:%M %p").strftime("%H:%M")
-    except (TypeError, ValueError):
-        return "-"      # near the poles: "No sunrise"
+@lru_cache(maxsize=8)
+def _pattern(width, level):
+    """One 4-pixel-high strip mixing blue with `level`/16 black, evenly spread."""
+    order = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+    data = b"".join(bytes((0, 0, 0 if order[y][x % 4] < level else 255)) for y in range(4) for x in range(width))
+    return Image.frombytes("RGB", (width, 4), data)
+
+
+def shade(size, top, bottom):
+    """Blue that gets darker (0 = blue, 1 = black) from top to bottom. Only these two
+    inks, because they are close in brightness, which hides the dots."""
+    image = Image.new("RGB", size)
+    for y in range(0, size[1], 4):
+        image.paste(_pattern(size[0], round(16 * (top + (bottom - top) * y / size[1]))), (0, y))
+    return image
 
 
 def wet_chance(source, prefix="daily_"):
@@ -260,16 +272,9 @@ def local_time(answer):
         return datetime.datetime.now()
 
 
-def daylight(moment, astro, is_day):
-    """("day", "dusk" or "night", how far the sun or moon is on its way, 0-1).
-
-    Goes in whole hours, so the display does not refresh just for the sun."""
+def clock(value):
+    """"07:42 AM" -> "07:42", "03:31 PM" -> "15:31"."""
     try:
-        rise, down = (int(h) + int(m) / 60 for h, m in (clock(astro.get(k)).split(":") for k in ("sunrise", "sunset")))
-    except ValueError:
-        return ("day" if is_day else "night"), 0.5
-    hour = moment.hour + 0.5
-    if rise <= hour <= down:
-        light = "dusk" if hour - rise < 1 or down - hour < 1 else "day"
-        return light, (hour - rise) / max(down - rise, 1)
-    return "night", min(max(((hour - down) % 24) / max(24 - (down - rise), 1), 0), 1)
+        return datetime.datetime.strptime(value, "%I:%M %p").strftime("%H:%M")
+    except (TypeError, ValueError):
+        return "-"      # near the poles: "No sunrise"

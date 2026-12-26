@@ -170,26 +170,22 @@ class OnlinePluginsTest(unittest.TestCase):
         with mock.patch.object(net, "get_json", side_effect=bad), self.assertRaisesRegex(PluginError, "not valid"):
             weather.render((800, 480))
 
-    def test_weather_draws_every_condition_in_both_styles(self):
-        from plugins.weather import daylight
+    def test_weather_draws_every_condition(self):
         from plugins.weather.icons import KINDS
         weather = self.plugins["weather"]
         self.fill_in("weatherapi", "abc")
+        weather._saved.update(style="scene")    # left over from an older version
         bare = weather_answer()     # only the fields that are really needed
         del bare["location"]["localtime"]
         for day in bare["forecast"]["forecastday"]:
             del day["hour"], day["astro"]
-        for style in ("scene", "simple"):
-            weather.save_options({"style": style})
-            for answer in [weather_answer(code, code % 2) for code in list(KINDS)[::4] + [9999]] + [bare]:
-                weather.cache = None
-                with mock.patch.object(net, "get_json", return_value=answer):
-                    image = weather.render((800, 480))
-                self.assertEqual(image.size, (800, 480))
-            self.assertEqual(weather.mode, "graphic")       # pure inks, so no dots
-        sun = {"sunrise": "07:44 AM", "sunset": "03:28 PM"}
-        light = lambda hour: daylight(datetime.datetime(2026, 12, 26, hour), sun, 1)[0]
-        self.assertEqual([light(h) for h in (3, 8, 12, 14, 20)], ["night", "dusk", "day", "dusk", "night"])
+        for i, answer in enumerate([weather_answer(code, code % 2) for code in list(KINDS)[::3] + [9999]] + [bare]):
+            weather.cache = None
+            size = (800, 480) if i % 2 else (480, 800)
+            with mock.patch.object(net, "get_json", return_value=answer):
+                image = weather.render(size)
+            self.assertEqual(image.size, size)
+            self.assertTrue(imaging.is_ready_made(image))       # nothing but the six inks
 
     def test_apod_skips_videos_and_survives_an_outage(self):
         apod = self.plugins["apod"]
