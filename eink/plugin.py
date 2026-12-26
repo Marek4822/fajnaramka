@@ -58,6 +58,7 @@ class Plugin:
     def items(self):
         """For a plugin with several things to show, such as photos. Each one gets its own
         place in the carousel: [{"id": "a1", "name": "Beach", "image": "/address/of/thumbnail"}, ...]
+        With "edit": "Crop", its menu has a button with that name, which calls edit(id, tools) in ui.js.
         Then render_item() is used instead of render(). None: the plugin is one thing."""
         return None
 
@@ -105,6 +106,15 @@ class Plugin:
     def added(self, item):
         """Tell the frame that items() has a new one, so it goes into the carousel."""
         self.engine.add_item(self.id, item)
+
+    def redraw(self, item=None):
+        """Render again if this plugin, or this one of its items, is on the display."""
+        current = self.engine.state.get("item") or ""
+        if current.partition("#")[0] == (f"{self.id}/{item}" if item else self.id):
+            try:
+                self.engine.command("refresh")
+            except ValueError:
+                pass            # off or asleep; it is rendered again afterwards anyway
 
     def show_now(self, item=None):
         """Put this plugin, or one of its items, on the display right away."""

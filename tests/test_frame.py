@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from eink import imaging, keys, net, panel
 from eink.engine import Engine
@@ -459,6 +459,74 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(names(0), ["Clock", "b", "a", "c", "d"])
         self.assertEqual({i["time"] for i in self.engine.carousel()[0]}, {300})
 
+    def test_same_item_more_than_once(self):
+        self.upload("white", "a")
+        self.idle(1)
+        self.upload("black", "b")
+        self.arrange("a", "clock", "b", "clock", "clock")
+        ids = lambda: [i["id"].partition("/")[0] for i in self.engine.carousel()[0]]
+        self.assertEqual(ids(), ["carousel", "clock", "carousel", "clock#2", "clock#3"])
+        seen = []
+        for shown in range(2, 6):
+            self.command("next")
+            wait_for(lambda: not self.engine.busy and not self.engine._queue)
+            time.sleep(0.1)
+            seen.append(self.engine.status()["item"].partition("/")[0])
+        self.assertEqual(seen, ["clock", "carousel", "clock#2", "clock#3"])
+        plugins = self.call("GET", "/api/plugins")["plugins"]
+        self.assertEqual([p["id"] for p in plugins if p["enabled"]], ["carousel", "clock"])
+        # A copy that is taken out while another one stays is gone, not "left out".
+        on = self.engine.carousel()[0]
+        self.engine.set_carousel([{"id": i["id"], "time": 300 if i["id"] == "clock#3" else 0} for i in on if i["id"] != "clock"])
+        self.assertNotIn("clock", [i["item"] for i in self.engine.carousel()[1]])
+        self.assertEqual(self.engine._turn("clock#3", self.engine.settings), 300)
+        self.command("show", item="clock")
+        wait_for(lambda: self.engine.status()["item"] == "clock#2")
+        for enabled in (False, True):
+            self.call("PUT", "/api/plugins/clock/enabled", json={"enabled": enabled})
+            left_out = [i["item"] for i in self.call("GET", "/api/carousel")["off"]]
+            self.assertEqual(left_out.count("clock"), 0 if enabled else 1)
+        self.assertEqual(ids(), ["carousel", "carousel", "clock#2", "clock#3"])
+        self.call("PUT", "/api/carousel", 400, json={"items": [{"id": "clock#x"}]})
+
+    def test_crop(self):
+        halves = Image.new("RGB", (1000, 600), "white")
+        halves.paste("black", (500, 0, 1000, 600))
+        file = io.BytesIO()
+        halves.save(file, "PNG")
+        file.seek(0)
+        id = self.call("POST", "/api/plugins/carousel/images", data={"file": (file, "a.png")})["images"][0]["id"]
+        self.idle(1)
+        path = f"/api/plugins/carousel/images/{id}"
+        self.call("PUT", f"{path}/crop", json={"crop": {"x": 0.2, "y": 0.5, "zoom": 3}})     # redraws by itself
+        self.idle(2)
+        self.assertEqual(self.driver.shown[1], b"\x11" * 192000)
+        self.call("PUT", f"{path}/crop", json={"crop": {"x": 1, "y": 1, "zoom": 3}})       # stops at the edge
+        self.idle(3)
+        self.assertEqual(self.driver.shown[2], b"\x00" * 192000)
+        self.call("PUT", f"{path}/crop", json={"crop": None})
+        self.idle(4)
+        self.assertEqual(self.driver.shown[3], self.driver.shown[0])
+        for bad in ({"x": 2, "y": 0, "zoom": 1}, {"x": 0, "y": 0}, {"x": 0, "y": 0, "zoom": 0}, "a", {"x": True, "y": 0, "zoom": 1}):
+            self.call("PUT", f"{path}/crop", 400, json={"crop": bad})
+        self.assertEqual(self.http.get(f"{path}/file").status_code, 200)
+
+    def test_note(self):
+        self.call("PUT", "/api/plugins/note/words", 400, json={"words": "  "})
+        self.call("PUT", "/api/plugins/note/words", 400, json={"words": "x" * 401})
+        self.call("PUT", "/api/plugins/note/words", json={"words": "Obiad w lodówce ❤️\n\nbuziaki"})
+        self.call("PUT", "/api/plugins/note/enabled", json={"enabled": True})
+        self.idle(1)
+        self.assertEqual(self.engine.status()["plugin"], "note")
+        note = self.engine.plugins["note"]
+        for words in ("Hi", "🎉", "x" * 400, "word " * 80, "a\n" * 199, "https://example.com/" + "long" * 30):
+            note.state.update(words=words)
+            for size in ((800, 480), (480, 800)):
+                image = note.render(size)
+                self.assertTrue(imaging.is_ready_made(image))
+                box = ImageChops.difference(image, Image.new("RGB", size, "white")).getbbox()
+                self.assertTrue(box and min(box[:2]) > 4 and box[2] < size[0] - 4 and box[3] < size[1] - 4, (words[:9], box))
+
     def test_taking_out_the_one_on_display_goes_on_from_there(self):
         for name in "abc":
             self.upload({"a": "white", "b": "black", "c": "red"}[name], name)
@@ -619,7 +687,7 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(self.http.post("/api/command/next", json={}).status_code, 403)
         self.call("PUT", "/api/settings", 400, json={"rotate": 1})
         self.call("PUT", "/api/settings", 400, json={"nope": 1})
-        for bad in (None, ["clock"], [{"id": "nope"}], [{"id": "clock", "time": 7}], [{"id": "clock"}, {"id": "clock"}]):
+        for bad in (None, ["clock"], [{"id": "nope"}], [{"id": "clock", "time": 7}]):
             self.call("PUT", "/api/carousel", 400, json={"items": bad})
         self.call("PUT", "/api/plugins/carousel/enabled", 400, json={"enabled": True})      # no photos yet
         self.call("GET", "/api/preview.png?contrast=nan", 400)

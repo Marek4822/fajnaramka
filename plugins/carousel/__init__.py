@@ -41,23 +41,25 @@ class Carousel(Plugin):
 
     @property
     def images(self):
-        return self.state.get("images", [])     # [{"id", "name"}]
+        return self.state.get("images", [])     # [{"id", "name", maybe "crop"}]
 
     # --- in the frame's carousel, every photo is an item of its own ---
 
     def items(self):
-        return [{**image, "image": f"/api/plugins/{self.id}/images/{image['id']}/thumb"} for image in self.images]
+        return [{**image, "image": f"/api/plugins/{self.id}/images/{image['id']}/thumb", "edit": "Crop"} for image in self.images]
 
     def next_refresh(self, rendered):
         return math.inf         # a photo does not change
 
     def render_item(self, item, size):
-        name = next((image["name"] for image in self.images if image["id"] == item), None)
-        if name is None:
+        photo = next((image for image in self.images if image["id"] == item), None)
+        if photo is None:
             return None         # just deleted
-        self.caption = name
+        self.caption = photo["name"]
         self.state.update(last=item)
         with Image.open(self._file(item)) as image:
+            if photo.get("crop"):
+                return imaging.crop(image, size, **photo["crop"])
             return imaging.fit(image, size, self.options["fit"])
 
     def _file(self, id):
@@ -83,7 +85,7 @@ class Carousel(Plugin):
 
     def routes(self, blueprint):
         def listing():
-            return jsonify(images=self.images, last=self.state.get("last"))
+            return jsonify(images=self.images, last=self.state.get("last"), size=self.engine.canvas_size)
 
         @blueprint.get("/images")
         def index():
@@ -99,6 +101,27 @@ class Carousel(Plugin):
         @blueprint.get("/images/<id>/thumb")
         def thumb(id):
             return send_from_directory(self.folder, f"{id}.thumb.jpg", max_age=31536000)
+
+        @blueprint.get("/images/<id>/file")
+        def file(id):
+            if not ID.fullmatch(id):
+                raise ValueError("No such picture")
+            return send_from_directory(self.folder, self._file(id).name, max_age=31536000)
+
+        @blueprint.put("/images/<id>/crop")
+        def crop(id):
+            crop = (request.get_json(silent=True) or {}).get("crop")
+            limits = {"x": (0, 1), "y": (0, 1), "zoom": (1, 5)}
+            if crop is not None and not (isinstance(crop, dict) and crop.keys() == limits.keys() and all(
+                    type(crop[key]) in (int, float) and low <= crop[key] <= high for key, (low, high) in limits.items())):
+                raise ValueError("That crop is not possible")
+            with self.lock:
+                if id not in [image["id"] for image in self.images]:
+                    raise ValueError("No such picture")
+                self.state.update(images=[{**{k: v for k, v in image.items() if k != "crop"}, **({"crop": crop} if crop else {})}
+                                          if image["id"] == id else image for image in self.images])
+            self.redraw(id)
+            return listing()
 
         @blueprint.delete("/images/<id>")
         def delete(id):

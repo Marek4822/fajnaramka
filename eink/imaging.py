@@ -363,6 +363,16 @@ def fit(image, size, how="fill"):
     return canvas
 
 
+def crop(image, size, x, y, zoom):
+    """The part around x, y (0-1) as an image of `size`. Zoom 1 shows as much as possible."""
+    image = image.convert("RGB")
+    scale = max(size[0] / image.width, size[1] / image.height) * zoom
+    width, height = min(size[0] / scale, image.width), min(size[1] / scale, image.height)
+    left = min(max(x * image.width - width / 2, 0), image.width - width)
+    top = min(max(y * image.height - height / 2, 0), image.height - height)
+    return image.resize(size, Image.Resampling.LANCZOS, box=(left, top, left + width, top + height))
+
+
 def colour_bars(size):
     """Test card: one bar per ink, using ideal colours (render as "graphic")."""
     image = Image.new("RGB", size, "white")

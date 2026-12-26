@@ -5,7 +5,9 @@ responsive while a refresh (20-30 s) is running, and two refreshes never overlap
 """
 import hashlib
 import io
+import itertools
 import logging
+import re
 import threading
 import time
 from pathlib import Path
@@ -62,6 +64,18 @@ ALL_SETTINGS = TIMING + PICTURE + MOUNTING + HOURS
 COMMANDS = {"next", "refresh", "redraw", "show", "test", "compare", "off", "on"}
 
 
+MOST_ITEMS = 1000
+
+
+def item_of(id):
+    """"clock#2", the second clock in the carousel, is the item "clock"."""
+    return id.partition("#")[0]
+
+
+def plugin_of(id):
+    return item_of(id).partition("/")[0]
+
+
 class Engine:
     def __init__(self, driver, data_dir):
         self.driver = driver
@@ -106,6 +120,7 @@ class Engine:
     # A list of items that take turns. An item is a plugin ("clock") or one thing
     # inside a plugin ("carousel/<photo>"). Saved as {"on": [...], "off": [...]} with
     # entries like {"id": "clock", "time": 0}; "off" remembers order and times.
+    # The same item can be in the list more than once: "clock", "clock#2", "clock#3".
 
     def known_items(self):
         """{item id: {"plugin", "name", "image"}} of everything that could be shown."""
@@ -119,7 +134,8 @@ class Engine:
             if inside is None:
                 known[id] = {"plugin": id, "name": plugin.name, "image": None}
             else:
-                known.update({f"{id}/{i['id']}": {"plugin": id, "name": i["name"], "image": i.get("image")} for i in inside})
+                known.update({f"{id}/{i['id']}": {"plugin": id, "name": i["name"], "image": i.get("image"),
+                                              "edit": i.get("edit")} for i in inside})
         return known
 
     def _entries(self, which):
@@ -129,27 +145,43 @@ class Engine:
     def playlist(self):
         """Ids of the items in the carousel, in the order they are shown."""
         known = self.known_items()
-        return [entry["id"] for entry in self._entries("on") if entry["id"] in known]
+        return [entry["id"] for entry in self._entries("on") if item_of(entry["id"]) in known]
+
+    @property
+    def active_plugins(self):
+        """Ids of the plugins with something in the carousel, in order."""
+        return list(dict.fromkeys(plugin_of(id) for id in self.playlist))
 
     def carousel(self):
         """(items in the carousel, items left out), for the website."""
         known, on = self.known_items(), self._entries("on")
         off = self._entries("off")
-        listed = {entry["id"] for entry in on + off}
+        listed = {item_of(entry["id"]) for entry in on + off}
         off += [{"id": id, "time": 0} for id in known if id not in listed]
-        return tuple([{**entry, **known[entry["id"]]} for entry in part if entry["id"] in known] for part in (on, off))
+        return tuple([{**entry, "item": item_of(entry["id"]), **known[item_of(entry["id"])]}
+                      for entry in part if item_of(entry["id"]) in known] for part in (on, off))
 
     def set_carousel(self, items):
+        """items: [{"id", "time"}]. An id that is there again becomes a new copy."""
         times = {0} | {seconds for seconds, _ in _TIMES}
         known = self.known_items()
         if not isinstance(items, list) or not all(
-                isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"] in known
+                isinstance(i, dict) and isinstance(i.get("id"), str)
+                and re.fullmatch(r"[^#]+(#[1-9]\d{0,3})?", i["id"]) and item_of(i["id"]) in known
                 and type(i.get("time", 0)) is int and i.get("time", 0) in times for i in items):
             raise ValueError("The carousel has changed meanwhile. Reload the page and try again.")
-        if len({i["id"] for i in items}) != len(items):
-            raise ValueError("The same item is in the list twice")
+        if len(items) > MOST_ITEMS:
+            raise ValueError(f"The carousel is full ({MOST_ITEMS} at most).")
+        taken, entries = {i["id"] for i in items}, {}
+        for i in items:
+            id = i["id"]
+            if id in entries:
+                item = item_of(id)
+                id = next(new for n in itertools.count(2) if (new := f"{item}#{n}") not in taken)
+                taken.add(id)
+            entries[id] = {"id": id, "time": i.get("time", 0)}
         with self._carousel_lock:
-            self._save_carousel([{"id": i["id"], "time": i.get("time", 0)} for i in items])
+            self._save_carousel(list(entries.values()))
 
     def set_enabled(self, plugin_id, enabled):
         """Put everything of a plugin into the carousel, or take it out."""
@@ -173,12 +205,13 @@ class Engine:
     def _save_carousel(self, on):
         known, before = self.known_items(), self._entries("on")
         # Keep plugins that failed to load, so they return once they are fixed.
-        lost = lambda entry: entry["id"].partition("/")[0] not in self.plugins
+        lost = lambda entry: plugin_of(entry["id"]) not in self.plugins
         chosen = {entry["id"] for entry in on}
         on = on + [entry for entry in before if lost(entry) and entry["id"] not in chosen]
         chosen = {entry["id"] for entry in on}
+        items = {item_of(id) for id in chosen}      # one copy left is enough to not be "off"
         off = [entry for entry in before + self._entries("off")
-               if entry["id"] not in chosen and (lost(entry) or entry["id"] in known)]
+               if item_of(entry["id"]) not in items and (lost(entry) or item_of(entry["id"]) in known)]
         self.config.update(carousel={"on": on, "off": off})
 
         # When the item on display is taken out, go on from its place, not from the start.
@@ -276,7 +309,7 @@ class Engine:
             "frame": state.get("frame"),
             "size": state.get("size", list(self.canvas_size)),
             "next_item": upcoming[0] if upcoming else None,
-            "next_name": self.known_items().get(upcoming[0], {}).get("name") if upcoming else None,
+            "next_name": self.known_items().get(item_of(upcoming[0]), {}).get("name") if upcoming else None,
             "next_change": due and {"action": due[0], "at": due[1]},
             "started": state.get("rendered_at"),
             "timing": {f["key"]: settings[f["key"]] for f in TIMING},
@@ -358,11 +391,12 @@ class Engine:
         return own or settings["rotate"]
 
     def _plugin(self, item):
-        return self.plugins.get(item.partition("/")[0]) if item else None
+        return self.plugins.get(plugin_of(item)) if item else None
 
     def _matching(self, id):
-        """The item with this id, or all items of the plugin with this id, next one first."""
-        return [item for item in self._candidates() if id in (item, item.partition("/")[0])]
+        """This place in the carousel, or else the places with this item or plugin, next one first."""
+        places = self._candidates()
+        return [id] if id in places else [place for place in places if id in (item_of(place), plugin_of(place))]
 
     def _next_refresh(self, current, rendered, settings):
         if current == TEST_CARD:
@@ -477,7 +511,7 @@ class Engine:
             plugin = self._plugin(id)
             if plugin is None or id not in self.playlist:
                 continue
-            image = self._render(plugin, id.partition("/")[2])
+            image = self._render(plugin, item_of(id).partition("/")[2])
             if image is None:
                 continue
             self._present(image, plugin.mode)

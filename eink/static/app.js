@@ -301,14 +301,30 @@ function carouselRow(item, place, times, timeName, rotate) {
   time.value = item.time;
   time.onchange = () => saveRows(rows.with(place, { ...item, time: +time.value }));
   const button = (label, onclick, disabled = false) => el("button", { type: "button", textContent: label, onclick, disabled });
+  const copies = rows.filter((other) => other.item === item.item), others = rows.filter((other) => other.item !== item.item);
+  const repeat = el("select", { disabled: !others.length }, el("option", { value: 0, textContent: "Choose…" }),
+    ...[1, 2, 3, 4, 5, 10].filter((n) => n === 1 || n <= others.length).map((n) => el("option", { value: n, textContent: n === 1 ? "every other item" : `every ${n} others` })));
+  repeat.onchange = async () => {
+    const every = +repeat.value;
+    const next = others.flatMap((other, i) => (i + 1) % every ? [other]
+      : [other, { id: copies[(i + 1) / every - 1]?.id ?? item.item, time: item.time }]);
+    openRow = null;
+    await saveRows(next);
+    toast(`${item.name} now comes after ${repeat.selectedOptions[0].textContent}`);
+  };
+  const editItem = () => attempt(async () => (await import(`/plugins/${item.plugin}/ui.js`))
+    .edit(item.item.split("/")[1], tools({ id: item.plugin })));
   const menu = el("div", { className: "row-menu", hidden: openRow !== item.id },
-    el("label", {}, "Time on display", time),
+    el("div", { className: "row-choices" }, el("label", {}, "Time on display", time), el("label", {}, "Repeat after", repeat)),
     el("div", { className: "buttons" },
       button("Show now", () => { command("show", item.id); toast(`${item.name} is on its way`); }),
+      item.edit ? button(item.edit, editItem) : null,
+      button("Add again", () => saveRows(rows.toSpliced(place + 1, 0, { id: item.item, time: item.time }))),
       button("Move to top", () => moveTo(0, ".more"), place === 0),
       button("Move to bottom", () => moveTo(rows.length - 1, ".more"), place === rows.length - 1),
       el("a", { className: "button", href: `#plugins/${item.plugin}`, textContent: item.image ? "Photo settings" : "Settings" }),
-      button("Take out", () => saveRows(rows.toSpliced(place, 1)))));
+      button("Take out", () => saveRows(rows.toSpliced(place, 1))),
+      copies.length > 1 ? button(`Take out all ${copies.length}`, () => saveRows(others)) : null));
   const more = el("button", { type: "button", className: "more", ariaLabel: `Options for ${item.name}`, ariaExpanded: String(!menu.hidden) });
   more.onclick = () => {
     const open = menu.hidden;
@@ -396,6 +412,7 @@ $("#shuffle").onclick = () => {
 
 // --- plugins --------------------------------------------------------------------
 
+const tools = (plugin) => ({ base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll, refresh: () => showPlugins(plugin.id) });
 const pluginUis = new Map();      // kept, so an upload goes on while you look around
 
 function pluginUi(plugin) {
@@ -407,7 +424,7 @@ function pluginUi(plugin) {
   const entry = { node: el("div", { className: "plugin-ui" }) };
   pluginUis.set(plugin.id, entry);
   import(`/plugins/${plugin.id}/ui.js`)
-    .then((module) => module.default(entry.node, { base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll }))
+    .then((module) => module.default(entry.node, tools(plugin)))
     .then((reload) => { entry.reload = reload && (() => attempt(reload)); })
     .catch((error) => {
       pluginUis.delete(plugin.id);

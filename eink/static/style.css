@@ -133,7 +133,8 @@ input[type=range] { width: 100%; min-height: 28px; margin: 0; }
 .more::before { content: ""; width: 22px; height: 5px; background: radial-gradient(circle, var(--muted) 2.2px, #0000 2.7px) 0 0 / 7.33px 5px; }
 .more:hover, .more[aria-expanded=true] { background: var(--wall); }
 .row-menu { grid-column: 1 / -1; display: grid; gap: .75rem; padding: .75rem 0 .5rem 56px; cursor: default; }
-.row-menu label { display: grid; gap: .3rem; font-weight: 550; max-width: 260px; }
+.row-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .75rem; max-width: 540px; }
+.row-menu label { display: grid; gap: .3rem; font-weight: 550; }
 #off-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .5rem; }
 #off-items button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .75rem; align-items: center; text-align: left; padding: .5rem .8rem .5rem .5rem; }
 #off-items span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

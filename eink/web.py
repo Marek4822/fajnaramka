@@ -95,13 +95,13 @@ def create_app(engine, load_errors, stop_event):
     def describe(plugin):
         return {"id": plugin.id, "name": plugin.name, "description": plugin.description,
                 "settings": plugin.settings, "values": plugin.options,
-                "enabled": any(id.partition("/")[0] == plugin.id for id in engine.playlist), "error": engine.plugin_errors.get(plugin.id),
+                "enabled": plugin.id in engine.active_plugins, "error": engine.plugin_errors.get(plugin.id),
                 "key_note": plugin.key_note, "key_required": plugin.key_required,
                 "ui": (PLUGIN_DIR / plugin.id / "ui.js").exists()}
 
     @app.get("/api/plugins")
     def plugins():
-        playlist = list(dict.fromkeys(id.partition("/")[0] for id in engine.playlist))
+        playlist = engine.active_plugins
         order = playlist + [id for id in engine.plugins if id not in playlist]
         return jsonify(plugins=[describe(engine.plugins[id]) for id in order],
                        broken=[{"id": id, "error": e} for id, e in load_errors.items()])
@@ -118,6 +118,7 @@ def create_app(engine, load_errors, stop_event):
     @app.get("/api/carousel")
     def get_carousel():
         on, off = engine.carousel()
+        off = list({item["item"]: item for item in reversed(off)}.values())[::-1]      # copies only once
         for item in on + off:
             item["plugin_name"] = engine.plugins[item["plugin"]].name
         return jsonify(on=on, off=off, times=TIMING[0]["options"], rotate=engine.settings["rotate"])
