@@ -252,6 +252,21 @@ function pluginCard(plugin, enabled) {
 
 // --- settings ---------------------------------------------------------------------
 
+async function showActive() {
+  const active = (await api("GET", "/api/plugins")).plugins.filter((p) => p.enabled);
+  const turnOff = (plugin) => attempt(async () => {
+    await api("PUT", "/api/playlist", { ids: active.filter((p) => p !== plugin).map((p) => p.id) });
+    toast(`${plugin.name} is off`);
+    await showActive();
+    poll();
+  });
+  $("#active").replaceChildren(...active.map((plugin) => el("li", {},
+    el("img", { src: `/plugins/${plugin.id}/icon.svg`, alt: "", width: 40, height: 40 }),
+    el("a", { href: `#plugins/${plugin.id}`, textContent: plugin.name }),
+    el("button", { textContent: "Turn off", ariaLabel: `Turn off ${plugin.name}`, onclick: () => turnOff(plugin) }))));
+  if (!active.length) $("#active").append(el("li", { className: "muted", textContent: "None. The display keeps its last picture." }));
+}
+
 let tuning = {}, previewTimer, previewUrl;
 
 function updatePreview() {
@@ -266,7 +281,7 @@ function updatePreview() {
 }
 
 async function showSettings() {
-  const [settings, system] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/system")]);
+  const [settings, system] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/system"), showActive()]);
   buildForm($("#mounting"), settings.mounting, settings.values, (key, value) => saveSettings({ [key]: value }));
 
   const start = (values) => {

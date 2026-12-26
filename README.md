@@ -74,7 +74,7 @@ If a plugin crashes, its error is shown on the Plugins page and the frame moves 
 
 - A full refresh takes about half a minute and flashes. That is how these panels work.
 - The website has no password. Keep it on your home network.
-- Settings > Picture has three looks. "Compare looks on display" shows them side by side on the panel.
+- Settings > Picture has four looks. "Compare looks on display" shows them side by side on the panel.
 - An 800x480 PNG or BMP made of only the six pure colours is shown dot for dot,
   except that "Clean white and black" removes stray dots from it. Set that to 0 to turn it off.
 - The dots are optimised by `eink/refine.c`, which compiles itself on first use. That needs `gcc`;

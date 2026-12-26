@@ -75,6 +75,12 @@ class ImagingTest(unittest.TestCase):
                 self.assertLess(imaging.convert(source).tobytes().count(ink), 24000)
                 self.assertEqual(imaging.convert(source, tuning={"clean": 1}).tobytes(), bytes([ink]) * 24000)
 
+    def test_made_for_eink_gives_more_solid_ink(self):
+        image = Image.effect_noise((200, 120), 25).convert("RGB")
+        image = Image.blend(image, Image.new("RGB", image.size, (190, 25, 30)), 0.8)    # a noisy red
+        red = lambda look: imaging.convert(image, tuning={"look": look}).tobytes().count(3)
+        self.assertGreater(red("inks"), 1.1 * red("clear"))
+
     def test_refining_makes_dots_less_visible(self):
         ramp = Image.linear_gradient("L").resize((400, 240))
         photo = Image.merge("RGB", (ramp, ramp.transpose(Image.Transpose.ROTATE_180), ramp))
@@ -297,7 +303,7 @@ class FrameTest(unittest.TestCase):
         self.idle(1)
         self.command("compare")
         self.idle(2)
-        self.assertIn("Three looks", self.engine.status()["caption"])
+        self.assertIn("Four looks", self.engine.status()["caption"])
         self.call("PUT", "/api/settings", json={"look": "clear"})
         self.idle(3)
         self.assertEqual(self.driver.shown[2], self.driver.shown[0])

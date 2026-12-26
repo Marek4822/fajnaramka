@@ -35,7 +35,8 @@ TIMING = [
                   help="How often the plugin on screen updates. The carousel moves to its next picture."),
 ]
 PICTURE = [
-    fields.select("look", "Look", [("clear", "Clear, finest dots"), ("exact", "Exact colours, darker"),
+    fields.select("look", "Look", [("clear", "Clear, finest dots"), ("inks", "Made for e-ink, more solid colour"),
+                                   ("exact", "Exact colours, darker"),
                                    ("samples", "Waveshare style, coarse dots")]),
     fields.slider("saturation", "Colour", 0, 2, 0.05, 1.25),
     fields.slider("contrast", "Contrast", 0.5, 1.6, 0.05, 1.1),
@@ -169,7 +170,7 @@ class Engine:
             "nothing_to_show": self.nothing_to_show,
             "plugin": state.get("plugin"),
             "plugin_name": name,
-            "caption": "Three looks: Clear, Exact, Waveshare" if state.get("comparing") else state.get("caption", ""),
+            "caption": "Four looks: Clear, Made for e-ink, Exact, Waveshare" if state.get("comparing") else state.get("caption", ""),
             "shown_at": state.get("shown_at"),
             "frame": state.get("frame"),
             "size": state.get("size", list(self.canvas_size)),

@@ -1,13 +1,16 @@
 """Turns any picture into something that looks good on a Spectra 6 panel.
 
 First the user's brightness / contrast / saturation / sharpness are applied, then
-the picture is dithered to the six inks in one of three looks:
+the picture is dithered to the six inks in one of these looks:
 
   clear    the default. Uses the real ink colours (the white is light grey, the green
            is dark), squeezes every colour into the range they can reach, and then
            lets refine.c rearrange the dots until they are as hard to see as
            possible. Middle tones are lifted a bit, as the panel has no backlight.
-  exact    the same without the lift. Closest to the original, but darker.
+  inks     "clear", but first the picture is adapted to the panel: photo noise is
+           smoothed away and colours close to an ink are pulled onto it. That gives
+           more solid areas without dots, at the price of some fine detail.
+  exact    "clear" without the lift. Closest to the original, but darker.
   samples  like Waveshare's own samples: pretend the inks are pure colours and use
            ordinary dithering. Bright, but the dots are easy to see.
 
@@ -19,6 +22,7 @@ are inks of their own, so such areas get no coloured dots at all.
 
 Every heavy step runs in C (Pillow's or ours), which keeps it fast on a Pi Zero 2 W.
 """
+import math
 from functools import lru_cache
 
 from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
@@ -39,7 +43,7 @@ IDEAL = [ink[2] for ink in INKS]
 REAL = [ink[3] for ink in INKS]
 
 # Neutral values for the tuning sliders.
-LOOKS = ("clear", "exact", "samples")
+LOOKS = ("clear", "inks", "exact", "samples")
 LIFT = 0.85      # gamma of the "clear" look; lower is brighter
 NEUTRAL = {"look": "clear", "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0, "clean": 0.0}
 
@@ -157,6 +161,23 @@ def _gamut_lut():
                                         reachable(r * last, g * last, b * last)))
 
 
+@lru_cache(maxsize=1)
+def _pull_lut():
+    """Moves colours towards their nearest ink, the closer the stronger."""
+    inks = [_to_opponent(colour) for colour in REAL]
+    all_the_way, not_at_all = 0.3, 0.85     # distance to nearest ink / to second nearest
+
+    def pull(*rgb):
+        colour = [v * 255 for v in rgb]
+        here = _to_opponent(colour)
+        (near, ink), (second, _) = sorted((math.dist(here, p), i) for i, p in enumerate(inks))[:2]
+        x = min(max((not_at_all - near / second) / (not_at_all - all_the_way), 0), 1)
+        amount = x * x * (3 - 2 * x)        # eases in and out, so no visible borders
+        return tuple(min(max((v + (goal - v) * amount) / 255, 0), 1) for v, goal in zip(colour, REAL[ink]))
+
+    return ImageFilter.Color3DLUT.generate(25, pull)
+
+
 # --- palettes ---------------------------------------------------------------
 
 def _palette_image(colours):
@@ -188,6 +209,7 @@ def _indexed(size, data):
 def warm_up():
     """Build the lookup table ahead of time and compile refine.c (takes some seconds on a Pi)."""
     _gamut_lut()
+    _pull_lut()
     available()
 
 
@@ -219,10 +241,10 @@ def clean_extremes(image, near_white, near_black, blur, fade):
 
 
 def compare_looks(image, tuning):
-    """The middle of the picture three times, once in every look, left to right."""
+    """The middle of the picture once in every look, left to right."""
     width, height = image.size
     canvas = _indexed(image.size, bytes([1]) * (width * height))
-    strip = (width - 8) // 3
+    strip = (width - 4 * (len(LOOKS) - 1)) // len(LOOKS)
     middle = image.crop(((width - strip) // 2, 0, (width - strip) // 2 + strip, height))
     for i, look in enumerate(LOOKS):
         canvas.paste(convert(middle, tuning={**tuning, "look": look}), (i * (strip + 4), 0))
@@ -244,6 +266,11 @@ def convert(image, mode="photo", tuning=None):
             image = clean_extremes(image, 50 * t["clean"], 50 * t["clean"], blur=2.5, fade=False)
         return _quantize(image, IDEAL, Image.Dither.NONE)
 
+    if t["look"] == "inks":
+        for _ in range(2):      # removes grain but keeps edges
+            image = image.filter(ImageFilter.MedianFilter(3))
+        t["contrast"] *= 1.05
+        t["saturation"] *= 1.12
     for enhancer, amount in ((ImageEnhance.Brightness, t["brightness"]),
                              (ImageEnhance.Contrast, t["contrast"]),
                              (ImageEnhance.Color, t["saturation"])):
@@ -256,9 +283,11 @@ def convert(image, mode="photo", tuning=None):
         image = clean_extremes(image, 25 * t["clean"], 28 * t["clean"], blur=1, fade=True)
     if t["look"] == "samples":
         return _quantize(image, IDEAL, Image.Dither.FLOYDSTEINBERG)
-    if t["look"] == "clear":
+    if t["look"] in ("clear", "inks"):
         image = image.point([round(255 * (v / 255) ** LIFT) for v in range(256)] * 3)
     target = image.filter(_gamut_lut())
+    if t["look"] == "inks":
+        target = target.filter(_pull_lut())
     image = target.point([round(_to_dither_space(v)) for v in range(256)] * 3)
     inks = [tuple(_to_dither_space(v) for v in colour) for colour in REAL]
     first = _quantize(image, inks, Image.Dither.FLOYDSTEINBERG)
