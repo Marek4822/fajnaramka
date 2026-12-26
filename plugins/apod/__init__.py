@@ -1,4 +1,8 @@
-"""NASA's Astronomy Picture of the Day. https://github.com/nasa/apod-api"""
+"""NASA's Astronomy Picture of the Day. https://github.com/nasa/apod-api
+
+The API is down now and then, sometimes for days. NASA's website has the same
+data for the last weeks, without a key, so that is the second try.
+"""
 import datetime
 import html
 import io
@@ -15,10 +19,11 @@ from eink.plugin import Plugin, PluginError
 
 log = logging.getLogger(__name__)
 API = "https://api.nasa.gov/planetary/apod"
+WEBSITE = "https://science.nasa.gov/wp-json/wp/v2/apod-basic"
 CHECK_EVERY = 3 * 3600      # looks for a new picture this often
 RETRY_AFTER = 20 * 60       # after a failure
 MAX_SIDE = 1600
-LOOK_BACK = 6               # some days have a video; then use the last picture before it
+LOOK_BACK = 6               # some days have only a video; then use the last picture before it
 
 
 class Apod(Plugin):
@@ -64,6 +69,21 @@ class Apod(Plugin):
 
     def _update(self, key):
         """Get the newest picture, unless we already have it."""
+        try:
+            return self._from_api(key)
+        except PluginError as error:
+            problem = error
+        log.info("trying NASA's website, because: %s", problem)
+        try:
+            items = net.get_json(WEBSITE)       # newest first
+            for item in items[:LOOK_BACK] if isinstance(items, list) else []:
+                if isinstance(item, dict) and self._use(item):
+                    return
+        except PluginError as error:
+            log.info("the website failed as well: %s", error)
+        raise problem
+
+    def _from_api(self, key):
         day = datetime.datetime.now(datetime.timezone.utc).date()
         for back in range(LOOK_BACK):
             params = {"api_key": key}
@@ -86,18 +106,23 @@ class Apod(Plugin):
                     day = datetime.date.fromisoformat(str(item.get("date")))
                 except ValueError:
                     pass
-            address = picture_address(item)
-            if not address:
-                continue
-            if item.get("date") == self.state.get("date") and self.file.exists():
+            if self._use(item):
                 return
-            picture = self._download(address)
-            if picture is None:
-                continue
-            picture.save(self.file, quality=95, subsampling=0)
-            self.state.update(date=item.get("date"), title=plain(item.get("title", "")))
-            return
         raise PluginError("NASA has no usable picture for the last days.")
+
+    def _use(self, item):
+        """Make this the current picture. False if it has none that works."""
+        address = picture_address(item)
+        if not address:
+            return False
+        if item.get("date") == self.state.get("date") and self.file.exists():
+            return True
+        picture = self._download(address)
+        if picture is None:
+            return False
+        picture.save(self.file, quality=95, subsampling=0)
+        self.state.update(date=item.get("date"), title=plain(item.get("title", "")))
+        return True
 
     @staticmethod
     def _download(address):
@@ -134,31 +159,22 @@ def plain(text):
 
 
 def picture_address(item):
-    """Where the picture is, or None for videos without a preview."""
-    address = item.get("hdurl") or item.get("url") or ""
-    if item.get("media_type") != "image":
-        address = item.get("thumbnail_url") or ""
-    elif not item.get("hdurl") and not re.search(r"\.(jpe?g|png|gif)$", urllib.parse.urlsplit(address).path, re.I):
-        return None     # since 2026 "url" is the web page, not the picture
-    if address.startswith("//"):
-        address = "https:" + address
-    if not address.startswith("http"):
-        return None
-    return address
+    """Where the picture is, or None. Videos often come with a still picture."""
+    for address in (item.get("hdurl"), item.get("thumbnail_url"), item.get("url")):
+        address = str(address or "")
+        if address.startswith("//"):
+            address = "https:" + address
+        # "url" is mostly the web page, and "hdurl" may be the video itself.
+        if address.startswith("http") and re.search(r"\.(jpe?g|png|gif|webp)$", urllib.parse.urlsplit(address).path, re.I):
+            return address
+    return None
 
 
 def smaller(address):
     """The same picture from NASA's shrinking server (originals can be huge), or None."""
     parts = urllib.parse.urlsplit(address)
-    query = dict(urllib.parse.parse_qsl(parts.query))
-    try:
-        width, height = int(query["w"]), int(query["h"])
-    except (KeyError, ValueError):
-        return None
     folder = "/content/dam/science/"
-    if parts.hostname != "assets.science.nasa.gov" or not parts.path.startswith(folder) or min(width, height) < 1:
+    if parts.hostname != "assets.science.nasa.gov" or not parts.path.startswith(folder):
         return None
-    scale = min(1, MAX_SIDE / max(width, height))
-    size = {"w": round(width * scale), "h": round(height * scale), "fit": "clip"}
     return urllib.parse.urlunsplit(parts._replace(
-        path="/dynamicimage/assets/science/" + parts.path[len(folder):], query=urllib.parse.urlencode(size)))
+        path="/dynamicimage/assets/science/" + parts.path[len(folder):], query=f"w={MAX_SIDE}&h={MAX_SIDE}&fit=clip"))

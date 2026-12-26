@@ -197,7 +197,7 @@ class OnlinePluginsTest(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaisesRegex(PluginError, "down"):
                     apod.render((800, 480))
-            self.assertEqual(asked.call_count, 1)       # does not hammer the server
+            self.assertEqual(asked.call_count, 2)       # API and website once, then a break
         file = io.BytesIO()
         Image.new("RGB", (1000, 900), "navy").save(file, "JPEG")
         hd = "https://assets.science.nasa.gov/content/dam/science/x/a.jpg?w=8000&h=6000&fit=clip"
@@ -213,7 +213,7 @@ class OnlinePluginsTest(unittest.TestCase):
             apod.render((800, 480))
             apod.next_check = 0
             apod.render((480, 800))
-        download.assert_called_once_with("https://assets.science.nasa.gov/dynamicimage/assets/science/x/a.jpg?w=1600&h=1200&fit=clip")
+        download.assert_called_once_with("https://assets.science.nasa.gov/dynamicimage/assets/science/x/a.jpg?w=1600&h=1600&fit=clip")
         # Without a small version it takes the original; if that is unusable, no crash.
         with mock.patch.object(net, "download", side_effect=[net.NetError("x", 404), file.getvalue()]):
             self.assertEqual(apod._download(hd).size, (1000, 900))
@@ -223,6 +223,22 @@ class OnlinePluginsTest(unittest.TestCase):
         apod.next_check = 0
         with mock.patch.object(net, "get_json", side_effect=net.NetError("down")):
             apod.render((800, 480))
+
+    def test_apod_uses_the_website_when_the_api_is_down(self):
+        apod = self.plugins["apod"]
+        file = io.BytesIO()
+        Image.new("RGB", (900, 700), "navy").save(file, "PNG")
+        page = "https://science.nasa.gov/x/"
+        def answer(url, params=None):
+            if "api.nasa.gov" in url:
+                raise net.NetError("api.nasa.gov answered with error 503.", 503)
+            return [{"date": "2026-12-26", "media_type": "video", "title": "Only a video", "url": page, "hdurl": "https://x.org/a.mp4"},
+                    {"date": "2026-12-25", "media_type": "video", "title": "With a still", "url": page, "hdurl": "https://x.org/a.png"}]
+        with mock.patch.object(net, "get_json", side_effect=answer), \
+                mock.patch.object(net, "download", return_value=file.getvalue()):
+            apod.render((800, 480))
+        self.assertEqual(apod.caption, "With a still (2026-12-25)")
+        self.assertIsNone(apod.problem)
 
     def test_errors_do_not_leak_the_key(self):
         with self.assertRaises(net.NetError) as caught:
