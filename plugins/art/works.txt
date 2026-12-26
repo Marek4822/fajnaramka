@@ -1,0 +1,141 @@
+# Wikipedia article | artist | year | title, when the article has another name
+The Great Wave off Kanagawa|Katsushika Hokusai|1831
+Fine Wind, Clear Morning|Katsushika Hokusai|1831
+Sudden Shower over Shin-Ōhashi bridge and Atake|Utagawa Hiroshige|1857
+Plum Park in Kameido|Utagawa Hiroshige|1857
+The Starry Night|Vincent van Gogh|1889
+Starry Night Over the Rhône|Vincent van Gogh|1888
+Café Terrace at Night|Vincent van Gogh|1888
+Bedroom in Arles|Vincent van Gogh|1888
+Wheat Field with Cypresses|Vincent van Gogh|1889
+Wheatfield with Crows|Vincent van Gogh|1890
+Almond Blossoms|Vincent van Gogh|1890|Almond Blossom
+Irises (painting)|Vincent van Gogh|1889
+The Yellow House|Vincent van Gogh|1888
+The Church at Auvers|Vincent van Gogh|1890
+The Red Vineyard|Vincent van Gogh|1888
+The Night Café|Vincent van Gogh|1888
+Langlois Bridge at Arles|Vincent van Gogh|1888
+Portrait of Dr. Gachet|Vincent van Gogh|1890
+Impression, Sunrise|Claude Monet|1872
+Woman with a Parasol – Madame Monet and Her Son|Claude Monet|1875|Woman with a Parasol
+The Magpie (Monet)|Claude Monet|1869
+Garden at Sainte-Adresse|Claude Monet|1867
+San Giorgio Maggiore at Dusk|Claude Monet|1908
+Bal du moulin de la Galette|Pierre-Auguste Renoir|1876
+Luncheon of the Boating Party|Pierre-Auguste Renoir|1881
+Two Sisters (On the Terrace)|Pierre-Auguste Renoir|1881
+The Umbrellas (Renoir)|Pierre-Auguste Renoir|1886
+A Sunday Afternoon on the Island of La Grande Jatte|Georges Seurat|1886
+The Circus (Seurat)|Georges Seurat|1891
+Bathers at Asnières|Georges Seurat|1884
+Paris Street; Rainy Day|Gustave Caillebotte|1877
+A Bar at the Folies-Bergère|Édouard Manet|1882
+The Fifer|Édouard Manet|1866
+The Railway|Édouard Manet|1873
+The Ballet Class (Degas, Musée d'Orsay)|Edgar Degas|1874
+The Card Players|Paul Cézanne|1895
+Mont Sainte-Victoire (Cézanne)|Paul Cézanne|1904
+The Basket of Apples|Paul Cézanne|1893
+Tahitian Women on the Beach|Paul Gauguin|1891
+Vision After the Sermon|Paul Gauguin|1888
+The Yellow Christ|Paul Gauguin|1889
+The Cradle (Morisot)|Berthe Morisot|1872
+The Boating Party|Mary Cassatt|1894
+At the Moulin Rouge|Henri de Toulouse-Lautrec|1895
+Moulin Rouge: La Goulue|Henri de Toulouse-Lautrec|1891
+The Sleeping Gypsy|Henri Rousseau|1897
+Tiger in a Tropical Storm|Henri Rousseau|1891
+The Scream|Edvard Munch|1893
+The Kiss (Klimt)|Gustav Klimt|1908
+Portrait of Adele Bloch-Bauer I|Gustav Klimt|1907
+The Tree of Life, Stoclet Frieze|Gustav Klimt|1909|The Tree of Life
+Composition VII|Wassily Kandinsky|1913
+On White II|Wassily Kandinsky|1923
+Composition with Red, Blue and Yellow|Piet Mondrian|1930
+Broadway Boogie Woogie|Piet Mondrian|1943
+Gray Tree|Piet Mondrian|1911
+Senecio (Klee)|Paul Klee|1922
+Twittering Machine|Paul Klee|1922
+Ad Parnassum|Paul Klee|1932
+Blue Horses|Franz Marc|1911
+Blue Horse I|Franz Marc|1911
+The Fate of the Animals|Franz Marc|1913
+The Foxes (Marc)|Franz Marc|1913
+Suprematist Composition|Kazimir Malevich|1916
+Beat the Whites with the Red Wedge|El Lissitzky|1919
+Mona Lisa|Leonardo da Vinci|1506
+Lady with an Ermine|Leonardo da Vinci|1490
+The Last Supper (Leonardo)|Leonardo da Vinci|1498
+The School of Athens|Raphael|1511
+Sistine Madonna|Raphael|1512
+Arnolfini Portrait|Jan van Eyck|1434
+The Hunters in the Snow|Pieter Bruegel the Elder|1565
+Netherlandish Proverbs|Pieter Bruegel the Elder|1559
+Children's Games (Bruegel)|Pieter Bruegel the Elder|1560
+The Tower of Babel (Bruegel)|Pieter Bruegel the Elder|1563
+The Peasant Wedding|Pieter Bruegel the Elder|1567
+The Harvesters (painting)|Pieter Bruegel the Elder|1565
+Young Hare|Albrecht Dürer|1502
+Great Piece of Turf|Albrecht Dürer|1503
+Self-Portrait (Dürer, Munich)|Albrecht Dürer|1500
+The Ambassadors (Holbein)|Hans Holbein the Younger|1533
+Vertumnus (Arcimboldo)|Giuseppe Arcimboldo|1591|Vertumnus
+The Librarian (painting)|Giuseppe Arcimboldo|1566
+View of Toledo|El Greco|1600
+Basket of Fruit (Caravaggio)|Caravaggio|1599
+Las Meninas|Diego Velázquez|1656
+The Night Watch|Rembrandt|1642
+The Storm on the Sea of Galilee|Rembrandt|1633
+Laughing Cavalier|Frans Hals|1624
+Girl with a Pearl Earring|Johannes Vermeer|1665
+The Milkmaid (Vermeer)|Johannes Vermeer|1658
+View of Delft|Johannes Vermeer|1661
+The Little Street|Johannes Vermeer|1658
+The Geographer|Johannes Vermeer|1669
+The Goldfinch (painting)|Carel Fabritius|1654
+The Swing (Fragonard)|Jean-Honoré Fragonard|1767
+The Skating Minister|Henry Raeburn|1795
+The Parasol|Francisco Goya|1777
+Wanderer above the Sea of Fog|Caspar David Friedrich|1818
+The Sea of Ice|Caspar David Friedrich|1824
+Chalk Cliffs on Rügen|Caspar David Friedrich|1818
+The Fighting Temeraire|J. M. W. Turner|1839
+Rain, Steam and Speed – The Great Western Railway|J. M. W. Turner|1844
+The Hay Wain|John Constable|1821
+The Gleaners|Jean-François Millet|1857
+The Angelus (painting)|Jean-François Millet|1859
+The Ninth Wave|Ivan Aivazovsky|1850
+Whistler's Mother|James McNeill Whistler|1871
+Breezing Up (A Fair Wind)|Winslow Homer|1876
+Snap the Whip|Winslow Homer|1872
+Carnation, Lily, Lily, Rose|John Singer Sargent|1886
+American Gothic|Grant Wood|1930
+Washington Crossing the Delaware (1851 painting)|Emanuel Leutze|1851
+Among the Sierra Nevada, California|Albert Bierstadt|1868
+Flaming June|Frederic Leighton|1895
+Girl with Peaches|Valentin Serov|1887
+Morning in a Pine Forest|Ivan Shishkin|1889
+Reply of the Zaporozhian Cossacks|Ilya Repin|1891
+Summer Evening on Skagen's Southern Beach|Peder Severin Krøyer|1893
+Hip, Hip, Hurrah!|Peder Severin Krøyer|1888
+The Monk by the Sea|Caspar David Friedrich|1810
+The Knitting Girl|William-Adolphe Bouguereau|1869
+Stańczyk (painting)|Jan Matejko|1862|Stańczyk
+Battle of Grunwald (painting)|Jan Matejko|1878|Battle of Grunwald
+Astronomer Copernicus, or Conversations with God|Jan Matejko|1873
+Constitution of May 3, 1791 (painting)|Jan Matejko|1891|Constitution of 3 May 1791
+Union of Lublin (painting)|Jan Matejko|1869|Union of Lublin
+Rejtan (painting)|Jan Matejko|1866|Rejtan
+Prussian Homage (painting)|Jan Matejko|1882|Prussian Homage
+Storks (painting)|Józef Chełmoński|1900|Storks
+Partridges (painting)|Józef Chełmoński|1891
+Indian Summer (painting)|Józef Chełmoński|1875|Indian Summer
+Girl with Chrysanthemums|Olga Boznańska|1894
+In the Arbour|Aleksander Gierymski|1882
+Sunflowers (Van Gogh series)|Vincent van Gogh|1888
+Yellow Cow|Franz Marc|1911
+Cat and Bird|Paul Klee|1928
+Evening; Red Tree|Piet Mondrian|1910
+Jewess with Oranges|Aleksander Gierymski|1881
+The Poppy Field near Argenteuil|Claude Monet|1873

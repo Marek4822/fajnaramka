@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from threading import Event
 from unittest import mock
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -268,6 +269,40 @@ class OnlinePluginsTest(unittest.TestCase):
                     plugin.render((800, 480))
         self.assertEqual(asked.call_count, 1)
 
+    def test_art_of_the_day(self):
+        from plugins.art import collection, todays_works
+        works, start = collection(), datetime.date.fromordinal(len(collection()) * 5000)
+        self.assertGreater(len(works), 100)
+        self.assertEqual(len({w["article"] for w in works}), len(works))
+        shown = [todays_works(start + datetime.timedelta(days=i))[0]["article"] for i in range(len(works))]
+        self.assertEqual(sorted(shown), sorted(w["article"] for w in works))        # each one once
+        plugin = self.plugins["art"]
+        for shape in ((1200, 700), (700, 1200), (900, 850), (1280, 400)):
+            file = io.BytesIO()
+            Image.new("RGB", shape, "navy").save(file, "JPEG")
+            page = {"thumbnail": {"source": "https://x.org/a.jpg"}, "langlinks": [{"title": "Krzyk (obraz)"}]}
+            answers = [{"query": {"pages": [{"missing": True}]}}, {"query": {"pages": [page]}}]     # first one is gone
+            plugin.state.update({"for": None})
+            plugin.save_options({"language": "pl"})
+            with mock.patch.object(net, "get_json", side_effect=answers) as asked, \
+                    mock.patch.object(net, "download", return_value=file.getvalue()):
+                for look in ("label", "fill"):
+                    plugin.save_options({"look": look})
+                    for size in ((800, 480), (480, 800)):
+                        image = plugin.render(size)
+                        self.assertEqual(image.size, size)
+                        self.assertTrue(imaging.is_ready_made(image))
+            self.assertEqual(asked.call_count, 2)
+            self.assertTrue(plugin.caption.startswith("Krzyk, "))
+        plugin.state.update({"for": "yesterday"})
+        with mock.patch.object(net, "get_json", side_effect=net.NetError("down")) as asked:
+            self.assertIsNotNone(plugin.render((800, 480)))     # keeps the last one
+            plugin.render((800, 480))
+            self.assertEqual(asked.call_count, 1)
+            plugin.file.unlink()
+            with self.assertRaisesRegex(PluginError, "down"):
+                plugin.render((800, 480))
+
     def test_moon_phases(self):
         from plugins.moon import phase_number
         from plugins.moon.phase import UTC, next_time
@@ -512,20 +547,48 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(self.http.get(f"{path}/file").status_code, 200)
 
     def test_note(self):
-        self.call("PUT", "/api/plugins/note/words", 400, json={"words": "  "})
-        self.call("PUT", "/api/plugins/note/words", 400, json={"words": "x" * 401})
-        self.call("PUT", "/api/plugins/note/words", json={"words": "Obiad w lodówce ❤️\n\nbuziaki"})
+        path = "/api/plugins/note/text"
+        line = lambda words, **format: [{"t": words, **format}]
+        for bad in (None, "a", [[{}]], [["a"]], [line("  ")], [line("x" * 401)]):
+            self.call("PUT", path, 400, json={"lines": bad})
+        saved = self.call("PUT", path, json={"lines": [[], line("Obiad", b=True, c="red", z="large", x=1),
+                                                       line("w lodówce ❤️", c="pink", b="yes"), []]})
+        self.assertEqual(saved["lines"], [line("Obiad", b=True, c="red", z="large"), line("w lodówce ❤️")])
         self.call("PUT", "/api/plugins/note/enabled", json={"enabled": True})
         self.idle(1)
-        self.assertEqual(self.engine.status()["plugin"], "note")
+        self.assertEqual(self.engine.status()["caption"], "Obiad w lodówce \u2665")
         note = self.engine.plugins["note"]
+        everything = {"b": True, "i": True, "u": True, "s": True, "h": True, "z": "large"}
         for words in ("Hi", "🎉", "x" * 400, "word " * 80, "a\n" * 199, "https://example.com/" + "long" * 30):
-            note.state.update(words=words)
-            for size in ((800, 480), (480, 800)):
-                image = note.render(size)
-                self.assertTrue(imaging.is_ready_made(image))
-                box = ImageChops.difference(image, Image.new("RGB", size, "white")).getbbox()
-                self.assertTrue(box and min(box[:2]) > 4 and box[2] < size[0] - 4 and box[3] < size[1] - 4, (words[:9], box))
+            for format in ({}, everything):
+                note.state.update(lines=[line(part, **format) if part else [] for part in words.split("\n")])
+                for size in ((800, 480), (480, 800)):
+                    image = note.render(size)
+                    self.assertTrue(imaging.is_ready_made(image))
+                    box = ImageChops.difference(image, Image.new("RGB", size, "white")).getbbox()
+                    self.assertTrue(box and min(box[:2]) > 4 and box[2] < size[0] - 4 and box[3] < size[1] - 4, (words[:9], box))
+
+    def test_note_formats(self):
+        note = self.engine.plugins["note"]
+        def colours(*pieces):
+            note.state.update(lines=[list(pieces)])
+            image = note.render((800, 480))
+            return image, {colour for _, colour in image.getcolors()}
+        normal, inks = colours({"t": "one two"})
+        self.assertEqual(inks, {(0, 0, 0), (255, 255, 255)})
+        for format in "bius":
+            self.assertNotEqual(colours({"t": "one two", format: True})[0].tobytes(), normal.tobytes(), format)
+        self.assertEqual(colours({"t": "one ", "c": "red"}, {"t": "two", "h": True})[1],
+                         {(0, 0, 0), (255, 255, 255), (255, 0, 0), (255, 255, 0)})
+        # A format that changes inside a word must not break the word.
+        from plugins.note import words_of
+        self.assertEqual([len(word) for _, word in words_of([{"t": "a wo"}, {"t": "rd b", "b": True}])], [1, 2, 1])
+
+    def test_note_from_before_formatting(self):
+        note = self.engine.plugins["note"]
+        note.state.update(words="Hello\n\nyou")
+        self.assertEqual(self.call("GET", "/api/plugins/note/text")["lines"], [[{"t": "Hello", "b": True}], [], [{"t": "you", "b": True}]])
+        self.assertIsNotNone(note.render((800, 480)))
 
     def test_preview_leaves_the_display_alone(self):
         id = self.upload("red", "a")["images"][0]["id"]
@@ -534,14 +597,15 @@ class FrameTest(unittest.TestCase):
         look = lambda query, expect=200: self.http.get(f"/api/preview/item.png?{query}")
         note = self.engine.plugins["note"]
         note.state.update(words="saved")
-        for query in ("id=clock", "id=moon", "id=clock%232", f"id=carousel/{id}", "id=note", "id=note&words=draft"):
+        draft = "id=note&lines=" + quote(json.dumps([[{"t": "draft", "c": "red"}]]))
+        for query in ("id=clock", "id=moon", "id=clock%232", f"id=carousel/{id}", "id=note", draft):
             response = look(query)
             self.assertEqual((response.status_code, response.mimetype), (200, "image/png"), query)
             with Image.open(io.BytesIO(response.data)) as image:
                 self.assertEqual(image.size, (800, 480))
-        self.assertNotEqual(look("id=note").data, look("id=note&words=draft").data)
+        self.assertNotEqual(look("id=note").data, look(draft).data)
         self.assertEqual((note.state["words"], note.caption), ("saved", ""))
-        for query in ("", "id=nope", "id=carousel", "id=carousel/x", "id=note&words="):
+        for query in ("", "id=nope", "id=carousel", "id=carousel/x", "id=note&lines=[]", "id=note&lines=x", "id=note&lines=[1]"):
             self.assertEqual(look(query).status_code, 400, query)
         self.engine.plugins["today"].render = lambda size: 1 / 0
         self.assertIn("ZeroDivisionError", look("id=today").get_json()["error"])

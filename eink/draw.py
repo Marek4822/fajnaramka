@@ -11,6 +11,7 @@ BLACK, WHITE = (0, 0, 0), (255, 255, 255)
 YELLOW, RED, BLUE, GREEN = (255, 255, 0), (255, 0, 0), (0, 0, 255), (0, 255, 0)
 THIN, NORMAL, BOLD = 250, 500, 650
 INTER = str(Path(__file__).with_name("fonts") / "Inter.ttf")
+ITALIC = str(Path(__file__).with_name("fonts") / "Inter-Italic.ttf")
 
 DAYS = {"en": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
         "pl": ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]}
@@ -25,8 +26,8 @@ def day_and_month(date, language):
 
 
 @lru_cache(maxsize=96)
-def font(size, weight=NORMAL):
-    face = ImageFont.truetype(INTER, size)
+def font(size, weight=NORMAL, italic=False):
+    face = ImageFont.truetype(ITALIC if italic else INTER, size)
     face.set_variation_by_axes([min(max(size, 14), 32), weight])
     return face
 
