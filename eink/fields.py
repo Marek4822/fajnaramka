@@ -24,9 +24,9 @@ def slider(key, label, min, max, step, default, help=""):
             "default": default, "help": help}
 
 
-def hours(key, label, default, help=""):
-    """Parts of a 24 hour day, as [[5, 7], [14, 22.5]]. Sliders with two handles each."""
-    return {"type": "hours", "key": key, "label": label, "default": default, "help": help}
+def hours(key, label, default, help="", only_if=None):
+    """Parts of a 24 hour day, as [[5, 7], [14, 22.5]]. only_if: key of a toggle; hidden while that is off."""
+    return {"type": "hours", "key": key, "label": label, "default": default, "help": help, "only_if": only_if}
 
 
 def text(key, label, default="", help="", max_length=500):

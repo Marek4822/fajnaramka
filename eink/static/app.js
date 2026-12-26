@@ -41,6 +41,8 @@ export async function attempt(action) {
 let fieldCount = 0;
 function buildForm(form, fields, values, onChange, onInput = () => {}) {
   form.onsubmit = (event) => event.preventDefault();
+  const dependent = [];       // [node, key of the switch that shows it]
+  const showDependent = (key, on) => dependent.forEach(([node, other]) => { if (other === key) node.hidden = !on; });
   form.replaceChildren(...fields.map((field) => {
     const id = `field-${++fieldCount}`;
     const value = values[field.key];
@@ -58,7 +60,12 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
       output = el("output", { textContent: value });
       read = () => Number(input.value);
     } else if (field.type === "hours") {
-      return hoursField(id, field, value, onChange);
+      const node = hoursField(id, field, value, onChange);
+      if (field.only_if) {
+        dependent.push([node, field.only_if]);
+        node.hidden = !values[field.only_if];
+      }
+      return node;
     } else {
       input = el("input", { id, type: "text", value, maxLength: field.max_length });
       read = () => input.value;
@@ -67,7 +74,10 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
       if (output) output.textContent = input.value;
       onInput(field.key, read());
     });
-    input.addEventListener("change", () => onChange(field.key, read()));
+    input.addEventListener("change", () => {
+      if (field.type === "toggle") showDependent(field.key, read());
+      onChange(field.key, read());
+    });
     const label = el("label", { htmlFor: id }, field.label, output);
     const help = field.help ? el("small", { textContent: field.help }) : null;
     if (field.type !== "toggle") return el("div", { className: field.type === "slider" ? "field" : "field row" }, label, input, help);
@@ -76,9 +86,10 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
   }));
 }
 
-// Any number of tracks with two handles each, in half hours.
+// Any number of time spans, to type or to drag. Saved in hours, handled in minutes.
+const DAY = 24 * 60;
 function hoursField(id, field, value, onChange) {
-  const time = (h) => `${String(Math.floor(h)).padStart(2, "0")}:${h % 1 ? "30" : "00"}`;
+  const time = (m) => [Math.floor(m / 60), m % 60].map((n) => String(n).padStart(2, "0")).join(":");
   const list = el("div", { className: "ranges" });
   const add = el("button", { type: "button", textContent: "Add more hours" });
   let ranges = value;
@@ -99,29 +110,56 @@ function hoursField(id, field, value, onChange) {
   add.onclick = () => { ranges = [...ranges, free()].sort((a, b) => a[0] - b[0]); save(); };
 
   function row(range, index) {
-    const handle = (name, start) => {
-      const input = el("input", { type: "range", min: 0, max: 24, step: 0.5, ariaLabel: name });
-      input.value = start;
+    const minutes = range.map((hour) => Math.round(hour * 60));
+    const slider = (name, value) => {
+      const input = el("input", { type: "range", min: 0, max: DAY, step: 1, ariaLabel: name });
+      input.value = value;
+      // Dragging goes in steps of 5 minutes, the arrow keys in single ones.
+      input.onpointerdown = () => { input.dragged = true; };
+      input.onkeydown = () => { input.dragged = false; };
       return input;
     };
-    const from = handle("From", range[0]), to = handle("To", range[1]);
-    const output = el("output");
+    // Not the browser's own time box: that one shows AM and PM on some computers.
+    const clock = (name) => el("input", { type: "text", inputMode: "numeric", maxLength: 5, ariaLabel: `${name}, such as 5:30`,
+      onfocus: (event) => event.target.select() });
+    const from = slider("From", minutes[0]), to = slider("To", minutes[1]);
+    const typedFrom = clock("From"), typedTo = clock("To");
     const track = el("div", { className: "two-handles" }, from, to);
     const show = () => {
-      output.textContent = `${time(+from.value)} - ${time(+to.value)}`;
+      typedFrom.value = time(+from.value);
+      typedTo.value = time(+to.value);
       from.ariaValueText = time(+from.value);
       to.ariaValueText = time(+to.value);
-      track.style.setProperty("--from", from.value / 24);
-      track.style.setProperty("--to", to.value / 24);
-      from.style.zIndex = from.value > 12 ? 2 : 1;     // keeps both reachable when they meet
+      track.style.setProperty("--from", from.value / DAY);
+      track.style.setProperty("--to", to.value / DAY);
+      from.style.zIndex = from.value > DAY / 2 ? 2 : 1;     // keeps both reachable when they meet
     };
-    from.oninput = () => { if (+from.value >= +to.value) from.value = to.value - 0.5; show(); };
-    to.oninput = () => { if (+to.value <= +from.value) to.value = +from.value + 0.5; show(); };
-    from.onchange = to.onchange = () => { ranges = ranges.with(index, [+from.value, +to.value]); save(); };
+    const value = (input) => input.dragged ? Math.round(input.value / 5) * 5 : +input.value;
+    from.oninput = () => { from.value = Math.min(value(from), to.value - 5); show(); };
+    to.oninput = () => { to.value = Math.max(value(to), +from.value + 5); show(); };
+    from.onchange = to.onchange = () => { ranges = ranges.with(index, [from.value / 60, to.value / 60]); save(); };
+
+    // Typed times are saved when you leave both boxes, not at every digit.
+    const typed = el("div", { className: "typed" }, typedFrom, "to", typedTo);
+    typed.onkeydown = (event) => { if (event.key === "Enter") { event.preventDefault(); event.target.blur(); } };
+    typed.addEventListener("focusout", (event) => {
+      if (typed.contains(event.relatedTarget)) return;
+      const [start, end] = [typedFrom, typedTo].map((input) => {
+        const [, h, m = 0] = input.value.trim().match(/^(\d{1,2})(?:[:., ]?(\d{2}))?$/) || [];      // 5:07, 507 or 5
+        return m < 60 && h * 60 + +m <= DAY ? h * 60 + +m : NaN;
+      });
+      const until = end || DAY;       // 00:00 as the end is midnight
+      if (Number.isNaN(start + end) || start === until) toast("Type times such as 5:30 and 22:00.");
+      if (Number.isNaN(start + end) || start === until || (start === +from.value && until === +to.value)) { show(); return; }
+      const parts = start < until ? [[start, until]] : [[start, DAY], [0, until]];      // through the night
+      ranges = ranges.toSpliced(index, 1, ...parts.map((part) => part.map((m) => m / 60)));
+      save();
+    });
     show();
-    const remove = el("button", { type: "button", textContent: "Remove", ariaLabel: `Remove ${output.textContent}`, hidden: ranges.length < 2 });
+    const remove = el("button", { type: "button", textContent: "Remove", hidden: ranges.length < 2,
+      ariaLabel: `Remove ${typedFrom.value} to ${typedTo.value}` });
     remove.onclick = () => { ranges = ranges.toSpliced(index, 1); save(); };
-    return el("div", { className: "range" }, output, track, remove);
+    return el("div", { className: "range" }, typed, track, remove);
   }
   function draw() {
     list.replaceChildren(...ranges.map(row));

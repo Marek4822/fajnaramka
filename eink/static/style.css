@@ -96,8 +96,9 @@ input[type=range] { width: 100%; min-height: 28px; margin: 0; }
 .field.row small { grid-column: 1 / -1; }
 .field > button { justify-self: start; }
 .ranges { display: grid; gap: .5rem; margin-bottom: .4rem; }
-.range { display: grid; grid-template-columns: 8rem 1fr auto; gap: .25rem 1rem; align-items: center; min-height: 44px; }
-.range output { color: var(--ink); font-weight: 550; }
+.range { display: grid; grid-template-columns: auto 1fr auto; gap: .25rem 1rem; align-items: center; min-height: 44px; }
+.typed { display: flex; align-items: center; gap: .5rem; color: var(--muted); }
+.typed input[type=text] { width: 4.6rem; padding-inline: .3rem; text-align: center; color: var(--ink); font-weight: 550; font-variant-numeric: tabular-nums; }
 .two-handles { position: relative; height: 28px; }
 .two-handles::before { content: ""; position: absolute; inset: 11px 0; border-radius: 3px;
   background: linear-gradient(90deg, #d9dee3 calc(var(--from) * 100%), var(--accent) 0 calc(var(--to) * 100%), #d9dee3 0); }

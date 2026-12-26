@@ -763,6 +763,9 @@ class FrameTest(unittest.TestCase):
         for now, expected in ((at(1, 6), (True, at(1, 7, 30))), (at(1, 8), (False, at(1, 14))),
                               (at(1, 15), (True, at(1, 22))), (at(1, 23), (False, at(2, 5)))):
             self.assertEqual(self.engine._working_hours(now), expected)
+        self.engine.save_settings({"hours": [[307 / 60, 7]]})         # 5:07, to the minute
+        self.assertEqual(self.engine._working_hours(at(1, 5, 6)), (False, at(1, 5, 7)))
+        self.assertEqual(self.engine._working_hours(at(1, 5, 7)), (True, at(1, 7)))
         self.engine.save_settings({"hours": [[22, 24], [0, 6]]})      # through the night
         for now, expected in ((at(1, 23), (True, at(2, 6))), (at(2, 0), (True, at(2, 6))), (at(2, 7), (False, at(2, 22)))):
             self.assertEqual(self.engine._working_hours(now), expected)

@@ -55,9 +55,8 @@ MOUNTING = [
 ]
 HOURS = [
     fields.toggle("hours_on", "Only work at certain hours"),
-    fields.hours("hours", "Works from - to", [[6, 22]],
-                 help="Outside these hours the display is blank and asleep. For a night, use one that ends at 24:00 "
-                      "and one that starts at 00:00."),
+    fields.hours("hours", "Works from - to", [[6, 22]], only_if="hours_on",
+                 help="Type a time or drag. Outside these hours the display is blank and asleep."),
 ]
 ALL_SETTINGS = TIMING + PICTURE + MOUNTING + HOURS
 
