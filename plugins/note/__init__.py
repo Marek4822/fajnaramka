@@ -57,8 +57,7 @@ class Note(Plugin):
         options = self.options
         image, draw = d.canvas(size)
         yellow = options["paper"] == "yellow"
-        if yellow:
-            draw.rectangle((0, 0, *size), fill=d.YELLOW)
+        d.card(draw, (14, 14, size[0] - 15, size[1] - 15), fill=d.YELLOW if yellow else None)
         letters, rows = largest(lines, size[0] - 2 * MARGIN, size[1] - 2 * MARGIN)
         y = (size[1] - sum(height(row) for row in rows) * letters) / 2
         for row in rows:

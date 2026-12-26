@@ -11,8 +11,9 @@ from eink.plugin import Plugin
 
 MOST, LONGEST = 60, 120
 SETTLE = 20         # seconds without a change before the display is updated, as a refresh takes half a minute
-MARGIN = 32
+MARGIN = 14
 LINE = 1.28
+PAD, GAP = 0.32, 7     # above and below the words in letter sizes, and between the boxes
 
 
 class Todo(Plugin):
@@ -46,26 +47,27 @@ class Todo(Plugin):
         self.caption = f"{title}: {len(todo)}" if title else str(len(todo))
         image, draw = d.canvas(size)
         width, height = size
-        d.text(draw, (width - MARGIN, 48), f"{len(todo)}", 44, 90, "rm", d.BOLD, d.BLUE if todo else d.GREEN)
-        x = MARGIN
-        for part, font, emoji in d.runs(title, 44, d.THIN):
-            if x + font.getlength(part) < width - MARGIN - 90:
-                draw.text((x, 48), part, d.BLACK, font, anchor="lm")
+        used = d.pill(draw, (width - MARGIN, 38), f"{len(todo)}", 24, 90, "rm", d.BLUE if todo else d.GREEN)
+        x = MARGIN + 4
+        for part, font, emoji in d.runs(title, 40, d.BOLD):
+            if x + font.getlength(part) < width - MARGIN - used - 70:
+                draw.text((x, 38), part, d.BLACK, font, anchor="lm")
             x += font.getlength(part)
-        draw.line((MARGIN, 84, width - MARGIN, 84), fill=d.BLACK, width=2)
 
-        top, gap = 98, 40
-        entries, tall = todo + done, height - 98 - 14
+        top, gap = 74, 12
+        entries, tall = todo + done, height - 74 - 14
         letters, columns = self._largest(entries, width, tall, gap)
         room = (width - 2 * MARGIN - gap * (len(columns) - 1)) / len(columns)
         for i, column in enumerate(columns):
             y = top
             for entry, rows in column:
-                self._entry(draw, MARGIN + i * (room + gap), y, letters, entry, rows)
-                y += len(rows) * letters * LINE + letters * 0.45
+                x, bottom = MARGIN + i * (room + gap), y + (len(rows) * LINE + 2 * PAD) * letters
+                d.row(draw, (round(x), round(y), round(x + room), round(bottom)))
+                self._entry(draw, x + 12, y + PAD * letters, letters, entry, rows)
+                y = bottom + GAP
         left = len(entries) - sum(map(len, columns))
         if left:
-            d.text(draw, (width - MARGIN, height - 16), f"+{left}", 22, 80, "rm", d.BOLD, d.BLUE)
+            d.text(draw, (width - MARGIN - used - 12, 38), f"+{left}", 22, 80, "rm", d.BOLD, d.BLUE)
         return image
 
     @staticmethod
@@ -73,11 +75,11 @@ class Todo(Plugin):
         """(letters, columns) with the largest letters that fit. A column is [(entry, rows), ...]."""
         for letters in range(38, 17, -2):
             for count in (1, 2) if width > 600 else (1,):
-                room = (width - 2 * MARGIN - gap * (count - 1)) / count - letters * 1.5
+                room = (width - 2 * MARGIN - gap * (count - 1)) / count - letters * 1.4 - 26
                 columns, used, rest = [[]], 0, 0
                 for entry in entries:
                     rows = d.wrap_runs(d.readable(entry["text"]), letters, room)
-                    need = len(rows) * letters * LINE
+                    need = (len(rows) * LINE + 2 * PAD) * letters
                     if used + need > tall and columns[-1]:
                         if len(columns) == count:
                             rest += 1
@@ -85,7 +87,7 @@ class Todo(Plugin):
                         columns.append([])
                         used = 0
                     columns[-1].append((entry, rows))
-                    used += need + letters * 0.45
+                    used += need + GAP
                 if not rest:
                     return letters, columns
         return letters, columns

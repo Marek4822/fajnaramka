@@ -1,7 +1,8 @@
-"""Shared look for drawn plugins: black on white, the Inter font, rounded cards.
+"""Shared look for drawn plugins: bold black on white, small blue labels, cards with round corners.
 
 Only pure ink colours are used, so nothing gets dotted.
 """
+import math
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -121,8 +122,45 @@ def paragraph(draw, box, words, largest, smallest=14, weight=NORMAL, colour=BLAC
         draw.text((x0, y0 + height * i + height / 2), line, colour, face, anchor="lm")
 
 
-def card(draw, box, title=""):
-    draw.rounded_rectangle(box, 18, outline=BLACK, width=2)
+def card(draw, box, title="", fill=None):
+    """The main box: a blue line with round corners."""
+    draw.rounded_rectangle(box, 18, outline=BLUE, width=2, fill=fill)
     if title:
-        text(draw, (box[0] + 13, box[1] + 18), title, 13, box[2] - box[0] - 22, "lm", BOLD, BLUE)
+        text(draw, (box[0] + 14, box[1] + 18), title, 13, box[2] - box[0] - 26, "lm", BOLD, BLUE)
     return box
+
+
+def row(draw, box):
+    """One of several things below each other: a thin black line."""
+    draw.rounded_rectangle(box, 13, outline=BLACK, width=1)
+
+
+def pill(draw, position, words, size=15, width=240, anchor="mm", colour=BLUE):
+    """A short text with a round line. anchor: lm, mm or rm, for the whole pill. Returns its width."""
+    while size > 9 and draw.textlength(words, font(size, BOLD)) > width - 2 * size:
+        size -= 1
+    x, y = position
+    wide, high = draw.textlength(words, font(size, BOLD)) + 2.1 * size, size * 0.93
+    left = x - wide * {"l": 0, "m": 0.5, "r": 1}[anchor[0]]
+    draw.rounded_rectangle((left, y - high, left + wide, y + high), high, outline=colour, width=2)
+    draw.text((left + wide / 2, y), words, colour, font(size, BOLD), anchor="mm")
+    return wide
+
+
+def fact(draw, x, y, label, value, width, size=19):
+    """A small blue label with its value below."""
+    text(draw, (x, y - size * 0.68), label, 13, width, "mm", BOLD, BLUE)
+    text(draw, (x, y + size * 0.5), value, size, width, "mm", BOLD)
+
+
+def facts(draw, box, items, columns, size=19):
+    """A card with [(label, value), ...]"""
+    x0, y0, x1, y1 = card(draw, box)
+    width, height = (x1 - x0 - 12) / columns, (y1 - y0 - 8) / -(-len(items) // columns)
+    for i, (label, value) in enumerate(items):
+        fact(draw, x0 + 6 + width * (i % columns + 0.5), y0 + 4 + height * (i // columns + 0.5), label, value, width - 8, size)
+
+
+def star(draw, x, y, r):
+    points = [(r if i % 2 == 0 else r * 0.3, math.radians(45 * i)) for i in range(8)]
+    draw.polygon([(x + d * math.sin(a), y - d * math.cos(a)) for d, a in points], fill=BLUE)

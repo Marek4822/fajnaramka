@@ -5,7 +5,7 @@ import time
 from PIL import Image, ImageDraw
 
 from eink import net
-from eink.draw import BOLD, NORMAL, THIN, font
+from eink.draw import BOLD, NORMAL, card, facts, font, pill, row
 from eink.fields import select, text
 from eink.plugin import Plugin, PluginError
 
@@ -88,38 +88,34 @@ class Weather(Plugin):
 
         if size[0] > size[1]:
             self._summary(150, 0, name, now, condition, days[0], words)
-            self._details([(16, 262, 144, 358), (156, 262, 284, 358), (16, 370, 144, 466), (156, 370, 284, 466)],
-                          now, days[0], words)
+            self._details((14, 256, 284, 466), 2, now, days[0], words)
             self._hours((298, 14, 786, 214), answer, days, words, 8)
             self._days((298, 226, 786, 466), now, days, words)
         else:
             self._summary(240, 10, name, now, condition, days[0], words)
             self._hours((14, 268, 466, 440), answer, days, words, 7)
             self._days((14, 452, 466, 668), now, days, words)
-            self._details([(14 + 115 * i, 680, 121 + 115 * i, 786) for i in range(4)], now, days[0], words)
+            self._details((14, 692, 466, 786), 4, now, days[0], words)
         image, self.image, self.draw = self.image, None, None
         return image
 
     # --- parts ---
 
     def _summary(self, middle, top, name, now, condition, today, words):
-        self._text((middle, top + 36), name, 30, 270, "mm")
+        pill(self.draw, (middle, top + 30), name, 16, 270)
         # Centred on the number, so the degree sign hangs out to the right.
         number = self._degrees(now, "temp")[:-1]
-        self._text((middle, top + 116), number, 118, 230, "mm", THIN)
-        half = self.draw.textlength(number, font(118, THIN)) / 2
-        self._text((middle + half + 2, top + 116), "°", 118, 100, "lm", THIN)
-        lines = self._wrap(condition, font(20, NORMAL), 272)
-        if len(lines) == 1:
-            self._text((middle, top + 190), condition, 22, 272, "mm")
-        else:
-            self._text((middle, top + 182), lines[0], 20, 272, "mm")
-            self._text((middle, top + 206), lines[1], 20, 272, "mm")
-        self._text((middle, top + (222 if len(lines) == 1 else 235)), f"{words['high']} {self._degrees(today['day'], 'maxtemp')}   "
-                                        f"{words['low']} {self._degrees(today['day'], 'mintemp')}", 20, 272, "mm")
+        self._text((middle, top + 112), number, 112, 210, "mm", BOLD)
+        half = self.draw.textlength(number, font(112, BOLD)) / 2
+        self._text((middle + half + 2, top + 112), "°", 112, 100, "lm", BOLD)
+        lines = self._wrap(condition, font(20, BOLD), 272)
+        for i, line in enumerate(lines):
+            self._text((middle, top + (190 if len(lines) == 1 else 180 + 25 * i)), line, 22 if len(lines) == 1 else 20, 272, "mm", BOLD)
+        self._text((middle, top + (220 if len(lines) == 1 else 231)), f"{words['high']} {self._degrees(today['day'], 'maxtemp')}   "
+                                        f"{words['low']} {self._degrees(today['day'], 'mintemp')}", 18, 272, "mm")
 
     def _hours(self, box, answer, days, words, columns):
-        x0, y0, x1, y1 = self._card(box, words["hours"])
+        x0, y0, x1, y1 = card(self.draw, box, words["hours"])
         moment = local_time(answer)
         start = moment.replace(minute=0, second=0, microsecond=0)
         hours = {}
@@ -142,25 +138,27 @@ class Weather(Plugin):
             wet = wet_chance(hour, "")
             if wet >= 20 and i:
                 self._text((x, middle + 28), f"{wet}%", 14, step - 4, "mm", BOLD, BLUE)
-            self._text((x, middle + 52), self._degrees(hour, "temp"), 21, step - 2, "mm")
+            self._text((x, middle + 52), self._degrees(hour, "temp"), 21, step - 2, "mm", BOLD)
 
     def _days(self, box, now, days, words):
-        x0, y0, x1, y1 = self._card(box, words["next"])
+        x0, y0, x1, y1 = box
+        self._text((x0 + 4, y0 + 9), words["next"], 13, x1 - x0, "lm", BOLD, BLUE)
         low = min(self._number(day["day"], "mintemp") for day in days)
         high = max(self._number(day["day"], "maxtemp") for day in days)
-        row = (y1 - y0 - 34) / len(days)
+        step = (y1 - y0 - 24 + 6) / len(days)
         left, right = x0 + 238, x1 - 68
         for i, day in enumerate(days):
-            forecast, y = day["day"], y0 + 34 + row * (i + 0.5)
-            self.draw.line((x0 + 14, y - row / 2, x1 - 14, y - row / 2), fill=BLACK)
+            forecast, top = day["day"], y0 + 24 + step * i
+            y = top + (step - 6) / 2
+            row(self.draw, (x0, round(top), x1, round(top + step - 6)))
             weekday = words["days"][datetime.date.fromisoformat(day["date"]).weekday()]
             self._text((x0 + 16, y), words["today"] if i == 0 else weekday, 21, 78, "lm", BOLD)
             wet = wet_chance(forecast)
             draw_icon(self.draw, forecast["condition"]["code"], x0 + 130, y - (9 if wet >= 20 else 0), 42)
             if wet >= 20:
                 self._text((x0 + 130, y + 19), f"{wet}%", 14, 60, "mm", BOLD, BLUE)
-            self._text((left - 14, y), self._degrees(forecast, "mintemp"), 21, 60, "rm")
-            self._text((x1 - 16, y), self._degrees(forecast, "maxtemp"), 21, 50, "rm")
+            self._text((left - 14, y), self._degrees(forecast, "mintemp"), 21, 60, "rm", BOLD)
+            self._text((x1 - 16, y), self._degrees(forecast, "maxtemp"), 21, 50, "rm", BOLD)
             # The bar shows where this day lies between the coldest and warmest of all days.
             span = max(high - low, 1)
             at = lambda value: left + (right - left) * min(max((value - low) / span, 0), 1)
@@ -185,26 +183,15 @@ class Weather(Plugin):
         self.image.paste(colours, mask=mask)
         self.draw.rounded_rectangle((x0, y - 6, x1, y + 6), 6, outline=BLACK, width=1)
 
-    def _details(self, boxes, now, today, words):
-        metric = self.options["units"] == "metric"
+    def _details(self, box, columns, now, today, words):
         astro = today.get("astro", {})
         sun = "sunset" if now.get("is_day", 1) else "sunrise"
-        wind = (round(now["wind_kph"]), "km/h") if metric else (round(now["wind_mph"]), "mph")
-        for box, (title, value, unit) in zip(boxes, (
-                (words["feels"], self._degrees(now, "feelslike"), ""), (words["wind"], str(wind[0]), wind[1]),
-                (words["humidity"], f"{now['humidity']}%", ""), (words[sun], clock(astro.get(sun)), ""))):
-            x0, y0, x1, y1 = self._card(box, title)
-            y = (y0 + 28 + y1) / 2
-            self._text((x0 + 12, y), value, 34, x1 - x0 - 20, "lm")
-            if unit:
-                self._text((x0 + 18 + self.draw.textlength(value, font(34, NORMAL)), y + 6), unit, 16, 50, "lm")
+        wind = f"{round(now['wind_kph'])} km/h" if self.options["units"] == "metric" else f"{round(now['wind_mph'])} mph"
+        facts(self.draw, box, [(words["feels"], self._degrees(now, "feelslike")), (words["wind"], wind),
+                               (words["humidity"], f"{now['humidity']}%"), (words[sun], clock(astro.get(sun)))],
+              columns, 26 if columns == 2 else 22)
 
     # --- drawing ---
-
-    def _card(self, box, title):
-        self.draw.rounded_rectangle(box, 18, outline=BLACK, width=2)
-        self._text((box[0] + 13, box[1] + 18), title, 13, box[2] - box[0] - 22, "lm", BOLD, BLUE)
-        return box
 
     def _text(self, position, words, size, width, anchor, weight=NORMAL, colour=BLACK):
         """One line, made smaller until it fits."""

@@ -7,7 +7,7 @@ import datetime
 import math
 import time
 
-from eink.draw import BLACK, BLUE, BOLD, DAYS, NORMAL, RED, THIN, WHITE, canvas, day_and_month, font, text
+from eink.draw import BLACK, BLUE, BOLD, DAYS, NORMAL, RED, WHITE, canvas, card, day_and_month, font, pill, star, text
 from eink.fields import select, toggle
 from eink.plugin import Plugin
 
@@ -63,7 +63,7 @@ class Clock(Plugin):
 
     def _date_line(self, draw, size, now, y):
         if self.options["date"]:
-            text(draw, (size[0] / 2, y), self._date(now), 34, size[0] - 40, "mm")
+            pill(draw, (size[0] / 2, y), self._date(now), 26, size[0] - 40)
 
     # --- with hands ---
 
@@ -75,13 +75,17 @@ class Clock(Plugin):
         language = self.options["language"]
         weekday, date = DAYS[language][now.weekday()], day_and_month(now, language)
         if width > height:
-            text(draw, (640, 150), weekday, 32, 290, "mm")
-            text(draw, (640, 243), str(now.day), 140, 290, "mm", THIN)
-            text(draw, (640, 340), date.split(" ", 1)[1], 32, 290, "mm")
+            card(draw, (510, 90, 770, 390))
+            pill(draw, (640, 134), weekday, 22, 236)
+            text(draw, (640, 238), str(now.day), 130, 230, "mm", BOLD)
+            text(draw, (640, 342), date.split(" ", 1)[1], 32, 230, "mm", BOLD)
+            for x, y, r in ((530, 48, 9), (566, 24, 5), (748, 56, 6), (536, 436, 6), (736, 428, 9)):
+                star(draw, x, y, r)
             return 240, 240, 226
-        text(draw, (240, 570), weekday, 36, 440, "mm")
-        text(draw, (240, 640), date, 52, 440, "mm", THIN)
-        return 240, 250, 226
+        card(draw, (40, 520, 440, 740))
+        pill(draw, (240, 570), weekday, 24, 370)
+        text(draw, (240, 662), date, 60, 370, "mm", BOLD)
+        return 240, 256, 226
 
     def _classic(self, draw, size, now):
         cx, cy, r = self._dial_place(draw, size, now)
@@ -115,8 +119,10 @@ class Clock(Plugin):
         hours, minutes = self._digits(now)
         middle = size[1] / 2 - (30 if self.options["date"] else 0)
         used = self._same_size(draw, "44:44", 290, size[0] - 60, BOLD)
+        wide = size[0] > size[1]
+        card(draw, (14, middle - (150 if wide else 110), size[0] - 15, middle + (150 if wide else 110)))
         text(draw, (size[0] / 2, middle), f"{hours}:{minutes}", used, size[0], "mm", BOLD)
-        self._date_line(draw, size, now, middle + used * 0.36 + 62)
+        self._date_line(draw, size, now, middle + (150 if wide else 110) + 52)
 
     def _flip(self, draw, size, now):
         gap, margin = 14, 24
@@ -126,13 +132,13 @@ class Clock(Plugin):
         used = self._same_size(draw, "44", round(height * 0.88), width - 40, BOLD)
         for i, digits in enumerate(self._digits(now)):
             x = margin + i * (width + gap)
-            draw.rounded_rectangle((x, top, x + width, top + height), 30, outline=BLACK, width=5)
+            draw.rounded_rectangle((x, top, x + width, top + height), 30, outline=BLUE, width=4)
             text(draw, (x + width / 2, top + height / 2), digits, used, width, "mm", BOLD)
             middle = top + height / 2       # the fold
             draw.rectangle((x + 5, middle - 4, x + width - 5, middle + 4), fill=WHITE)
-            draw.line((x, middle, x + width, middle), fill=BLACK, width=3)
+            draw.line((x, middle, x + width, middle), fill=BLUE, width=3)
             for side in (x, x + width):
-                draw.rounded_rectangle((side - 6, middle - 17, side + 6, middle + 17), 5, fill=BLACK)
+                draw.rounded_rectangle((side - 6, middle - 17, side + 6, middle + 17), 5, fill=BLUE)
         self._date_line(draw, size, now, top + height + 52)
 
     def _big(self, draw, size, now):
@@ -162,10 +168,10 @@ class Clock(Plugin):
         height = letters * 1.2
         y = (size[1] - room - height * len(lines)) / 2 + height / 2 + 10
         for line, is_hour in lines:
-            draw.text((36, y), line, RED if is_hour else BLACK, font(letters, BOLD if is_hour else THIN), anchor="lm")
+            draw.text((36, y), line, RED if is_hour else BLACK, font(letters, BOLD if is_hour else NORMAL), anchor="lm")
             y += height
         if self.options["date"]:
-            text(draw, (40, size[1] - 45), self._date(now), 28, size[0] - 80, "lm")
+            pill(draw, (36, size[1] - 45), self._date(now), 24, size[0] - 72, "lm")
 
 
 def _angles(now):

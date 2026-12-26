@@ -14,6 +14,8 @@ import urllib.parse
 from PIL import Image, ImageDraw
 
 from eink import imaging, net
+from eink.draw import BOLD
+from eink.draw import font as draw_font
 from eink.fields import select, toggle
 from eink.plugin import Plugin, PluginError
 
@@ -144,14 +146,15 @@ class Apod(Plugin):
         return None
 
     def _write_title(self, image, title):
-        font = self.font(20, bold=True)
+        font = draw_font(20, BOLD)
         draw = ImageDraw.Draw(image)
         draw.fontmode = "1"
         width, height = image.size
-        while title and draw.textlength(title, font) > width - 32:
+        while title and draw.textlength(title, font) > width - 60:
             title = title[:-2].rstrip() + "…" if len(title) > 2 else ""
-        draw.rectangle((0, height - 40, width, height), fill="black")
-        draw.text((16, height - 20), title, "white", font, anchor="lm")
+        end = 14 + draw.textlength(title, font) + 32
+        draw.rounded_rectangle((14, height - 54, end, height - 14), 20, fill="white", outline="black", width=2)
+        draw.text((30, height - 34), title, "black", font, anchor="lm")
 
 
 def plain(text):

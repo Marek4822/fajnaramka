@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 from eink import net
-from eink.draw import BLACK, BLUE, BOLD, DAYS, WHITE, YELLOW, canvas, day_and_month, font
+from eink.draw import BLACK, BLUE, BOLD, DAYS, WHITE, YELLOW, canvas, day_and_month, facts, pill, row, star
 from eink.draw import text as write
 from eink.fields import select, text
 from eink.plugin import Plugin
@@ -128,38 +128,31 @@ class Moon(Plugin):
                 write(draw, (x, y0 + 142), words[key], 15, 92, "mm", BOLD, BLUE)
                 if moment:
                     write(draw, (x, y0 + 161), words["days"][(moment.date() - today.date()).days], 15, 92, "mm")
-            half = min(draw.textlength(place["name"], font(15, BOLD)), 240) / 2 + 16
-            draw.rounded_rectangle((middle - half, y0 + 236, middle + half, y0 + 264), 14, outline=BLUE, width=2)
-            write(draw, (middle, y0 + 250), place["name"], 15, 240, "mm", BOLD, BLUE)
+            pill(draw, (middle, y0 + 250), place["name"], width=272)
         write(draw, (middle, y0 + 290), name, 38, x1 - x0, "mm", BOLD)
 
-        draw.rounded_rectangle((x0, y0 + 322, x1, y1), 18, outline=BLUE, width=2)
         days = int(age(now))
         date = lambda target: day_and_month(next_time(target, now).astimezone(), self.options["language"])
-        facts = [("light", f"{round(100 * illumination(angle))}%"), ("sign", words["signs"][int(longitude // 30)]),
-                 ("age", words["day" if days == 1 else "more days"].format(days)),
-                 ("distance", f"{distance:,.0f} km".replace(",", " ")), ("full", date(180)), ("new", date(0))]
-        width, height = (x1 - x0 - 12) / 3, (y1 - y0 - 322 - 8) / 2
-        for i, (key, value) in enumerate(facts):
-            x, y = x0 + 6 + width * (i % 3 + 0.5), y0 + 326 + height * (i // 3 + 0.5)
-            write(draw, (x, y - 13), words[key], 13, width - 8, "mm", BOLD, BLUE)
-            write(draw, (x, y + 9), value, 19, width - 8, "mm", BOLD)
+        facts(draw, (x0, y0 + 322, x1, y1), [
+            (words["light"], f"{round(100 * illumination(angle))}%"), (words["sign"], words["signs"][int(longitude // 30)]),
+            (words["age"], words["day" if days == 1 else "more days"].format(days)),
+            (words["distance"], f"{distance:,.0f} km".replace(",", " ")), (words["full"], date(180)), (words["new"], date(0))], 3)
 
     def _week(self, draw, box, now, words, place):
         x0, y0, x1, y1 = box
         language = self.options["language"]
         write(draw, (x0 + 4, y0 + 9), words["week"], 14, x1 - x0, "lm", BOLD, BLUE)
-        row = (y1 - y0 - 24 + 6) / 7
+        step = (y1 - y0 - 24 + 6) / 7
         for i in range(7):
             moment = now + datetime.timedelta(days=i + 1)
             local, angle = moment.astimezone(), position(moment)[3]
-            top = round(y0 + 24 + row * i)
-            bottom = round(top + row - 6)
+            top = round(y0 + 24 + step * i)
+            bottom = round(top + step - 6)
             middle, r = (top + bottom) // 2, min((bottom - top) // 2 - 5, 21)
-            draw.rounded_rectangle((x0, top, x1, bottom), 13, outline=BLACK, width=1)
+            row(draw, (x0, top, x1, bottom))
             day = DAYS[language][local.weekday()].capitalize()
             date, share = day_and_month(local, language), f"{round(100 * illumination(angle))}%"
-            if row > 50:
+            if step > 50:
                 write(draw, (x0 + 16, middle - 10), day, 19, 160, "lm", BOLD)
                 write(draw, (x0 + 16, middle + 12), date, 15, 160, "lm")
             else:
@@ -227,11 +220,6 @@ def symbol(draw, x, y, r, angle, south):
     draw.ellipse((x - r, y - r, x + r, y + r), fill=BLUE)
     draw.bitmap((x - r, y - r), (mask.rotate(180) if south else mask).convert("1"), fill=YELLOW)
     draw.ellipse((x - r, y - r, x + r, y + r), outline=BLACK, width=2 if r > 15 else 1)
-
-
-def star(draw, x, y, r):
-    points = [(r if i % 2 == 0 else r * 0.3, math.radians(45 * i)) for i in range(8)]
-    draw.polygon([(x + d * math.sin(a), y - d * math.cos(a)) for d, a in points], fill=BLUE)
 
 
 def arrow(draw, x, y, up):

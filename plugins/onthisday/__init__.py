@@ -10,7 +10,7 @@ import time
 from PIL import Image, ImageDraw
 
 from eink import imaging, net
-from eink.draw import BLUE, BOLD, THIN, canvas, day_and_month, paragraph, text
+from eink.draw import BLUE, BOLD, canvas, card, day_and_month, paragraph, pill, star, text
 from eink.fields import select
 from eink.plugin import Plugin, PluginError
 
@@ -64,11 +64,15 @@ class OnThisDay(Plugin):
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, photo.width - 1, photo.height - 1), 18, fill=1)
         image.paste(photo, frame[:2], mask)
 
-        x0, y0, x1, y1 = (418, 14, 782, 466) if wide else (24, 396, 460, 786)
-        text(draw, (x0, y0 + 14), f"{TITLE[language]}  ·  {day_and_month(today, language).upper()}", 16, x1 - x0, "lm", BOLD, BLUE)
-        text(draw, (x0 - 4, y0 + 78), str(year), 96, x1 - x0, "lm", THIN)
-        paragraph(draw, (x0, y0 + 142, x1, y1 - 26), words, 27)
-        text(draw, (x0, y1 - 8), "Wikipedia", 14, x1 - x0, "lm", BOLD, BLUE)
+        x0, y0, x1, y1 = (410, 14, 786, 466) if wide else (14, 398, 466, 786)
+        middle = (x0 + x1) / 2
+        pill(draw, (middle, y0 + 16), f"{TITLE[language]}  ·  {day_and_month(today, language)}", 15, x1 - x0)
+        text(draw, (middle, y0 + 78), str(year), 80, x1 - x0 - 80, "mm", BOLD)
+        for x, y, r in ((-150, 56, 8), (-122, 98, 5), (134, 52, 5), (152, 92, 8)):
+            star(draw, middle + x, y0 + y, r)
+        card(draw, (x0, y0 + 128, x1, y1))
+        paragraph(draw, (x0 + 18, y0 + 142, x1 - 16, y1 - 34), words, 26)
+        text(draw, (x0 + 18, y1 - 18), "Wikipedia", 13, 200, "lm", BOLD, BLUE)
         return image
 
     def _find(self, today, language):

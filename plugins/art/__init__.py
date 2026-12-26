@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from eink import imaging, net
-from eink.draw import BLACK, BLUE, BOLD, THIN, canvas, paragraph, text
+from eink.draw import BLACK, BLUE, BOLD, canvas, card, paragraph, pill, text
 from eink.fields import select
 from eink.plugin import Plugin, PluginError
 
@@ -80,11 +80,12 @@ class Art(Plugin):
         photo = self.dither(ImageOps.fit(picture.convert("RGB"), (width, height), Image.Resampling.LANCZOS, centering=(0.5, 0.2)))
         if beside:
             x, y = margin, (size[1] - height) // 2
-            left, right = x + width + 26, size[0] - MARGIN
-            text(draw, (left, 30), HEADING[language], 15, right - left, "lm", BOLD, BLUE)
-            paragraph(draw, (left, 58, right, size[1] - 110), title, 40, 18, THIN)
-            text(draw, (left, size[1] - 66), artist, 21, right - left, "lm", BOLD)
-            text(draw, (left, size[1] - 36), year, 19, right - left)
+            left, right = x + width + 22, size[0] - MARGIN
+            pill(draw, (left, 30), HEADING[language], 15, right - left, "lm")
+            paragraph(draw, (left, 60, right, size[1] - 126), title, 38, 18, BOLD)
+            card(draw, (left, size[1] - 100, right, size[1] - 14))
+            text(draw, (left + 16, size[1] - 72), artist, 20, right - left - 30, "lm", BOLD)
+            text(draw, (left + 16, size[1] - 42), year, 18, right - left - 30, "lm", BOLD, BLUE)
         else:
             x, y = (size[0] - width) // 2, max((size[1] - BELOW - height) // 2, margin)
             middle, room = size[0] / 2, size[0] - 2 * MARGIN

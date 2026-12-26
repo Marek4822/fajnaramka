@@ -604,7 +604,9 @@ class FrameTest(unittest.TestCase):
                     image = note.render(size)
                     self.assertTrue(imaging.is_ready_made(image))
                     box = ImageChops.difference(image, Image.new("RGB", size, "white")).getbbox()
-                    self.assertTrue(box and min(box[:2]) > 4 and box[2] < size[0] - 4 and box[3] < size[1] - 4, (words[:9], box))
+                    self.assertEqual(box, (14, 14, size[0] - 14, size[1] - 14), words[:9])      # nothing outside the frame
+                    inside = image.crop((17, 32, 30, size[1] - 32))
+                    self.assertEqual(inside.getcolors(), [(13 * (size[1] - 64), (255, 255, 255))], words[:9])
 
     def test_note_formats(self):
         note = self.engine.plugins["note"]
@@ -613,11 +615,11 @@ class FrameTest(unittest.TestCase):
             image = note.render((800, 480))
             return image, {colour for _, colour in image.getcolors()}
         normal, inks = colours({"t": "one two"})
-        self.assertEqual(inks, {(0, 0, 0), (255, 255, 255)})
+        self.assertEqual(inks, {(0, 0, 0), (255, 255, 255), (0, 0, 255)})       # blue is the frame
         for format in "bius":
             self.assertNotEqual(colours({"t": "one two", format: True})[0].tobytes(), normal.tobytes(), format)
         self.assertEqual(colours({"t": "one ", "c": "red"}, {"t": "two", "h": True})[1],
-                         {(0, 0, 0), (255, 255, 255), (255, 0, 0), (255, 255, 0)})
+                         {(0, 0, 0), (255, 255, 255), (0, 0, 255), (255, 0, 0), (255, 255, 0)})
         # A format that changes inside a word must not break the word.
         from plugins.note import words_of
         self.assertEqual([len(word) for _, word in words_of([{"t": "a wo"}, {"t": "rd b", "b": True}])], [1, 2, 1])
