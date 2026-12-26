@@ -286,7 +286,7 @@ class OnlinePluginsTest(unittest.TestCase):
             plugin.save_options({"language": "pl"})
             with mock.patch.object(net, "get_json", side_effect=answers) as asked, \
                     mock.patch.object(net, "download", return_value=file.getvalue()):
-                for look in ("label", "fill"):
+                for look in ("large", "label", "fill"):
                     plugin.save_options({"look": look})
                     for size in ((800, 480), (480, 800)):
                         image = plugin.render(size)
@@ -294,6 +294,10 @@ class OnlinePluginsTest(unittest.TestCase):
                         self.assertTrue(imaging.is_ready_made(image))
             self.assertEqual(asked.call_count, 2)
             self.assertTrue(plugin.caption.startswith("Krzyk, "))
+        from plugins.art import largest
+        self.assertEqual(largest(1.5, 800, 412, 0.7), (800, 412))       # cut a little, so no white is left
+        self.assertEqual(largest(0.5, 546, 480, 0.7), (343, 480))       # a very tall one is not cut to pieces
+        self.assertEqual(largest(0.5, 546, 480, 1), (240, 480))
         plugin.state.update({"for": "yesterday"})
         with mock.patch.object(net, "get_json", side_effect=net.NetError("down")) as asked:
             self.assertIsNotNone(plugin.render((800, 480)))     # keeps the last one

@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from eink import imaging, net
 from eink.draw import BLACK, BLUE, BOLD, THIN, canvas, paragraph, text
@@ -23,7 +23,8 @@ WIKI = "https://en.wikipedia.org/w/api.php"
 RETRY_AFTER = 10 * 60
 TRIES = 3           # if a picture is gone from Wikipedia, use the one of the next day
 MARGIN = 14
-SIDE, BELOW = 240, 68       # room for the label next to or under the picture
+SIDE, BELOW = 240, 76       # room for the label next to or under the picture
+KEEP = 0.75                 # a "large" picture shows at least this much of the original
 HEADING = {"en": "ART OF THE DAY", "pl": "DZIEŁO DNIA"}
 
 
@@ -32,7 +33,9 @@ class Art(Plugin):
     description = "A famous painting, print or poster, a new one every day."
     mode = "graphic"
     settings = [
-        select("look", "Show", [("label", "Whole picture, with title and artist"), ("fill", "Fill the screen, only the picture")]),
+        select("look", "Show", [
+            ("large", "Large picture with title, edges may be cut a little"), ("label", "Whole picture with title"),
+            ("fill", "Fill the screen, no title")]),
         select("language", "Language", [("en", "English"), ("pl", "Polski")]),
     ]
 
@@ -64,21 +67,24 @@ class Art(Plugin):
 
     def _with_label(self, picture, size, title, artist, year, language):
         image, draw = canvas(size)
-        scale = lambda width, height: min(width / picture.width, height / picture.height)
-        side = scale(size[0] - 3 * MARGIN - SIDE, size[1] - 2 * MARGIN)
-        below = scale(size[0] - 2 * MARGIN, size[1] - 2 * MARGIN - BELOW)
-        best = max(side, below)             # wherever the picture gets larger
-        width, height = round(picture.width * best), round(picture.height * best)
-        photo = self.dither(picture.convert("RGB").resize((width, height), Image.Resampling.LANCZOS))
-        if side > below:
-            x, y = MARGIN, (size[1] - height) // 2
+        large = self.options["look"] == "large"
+        margin, keep = (0, KEEP) if large else (MARGIN, 1)
+        shape = picture.width / picture.height
+        side = largest(shape, size[0] - 2 * margin - MARGIN - SIDE, size[1] - 2 * margin, keep)
+        below = largest(shape, size[0] - 2 * margin, size[1] - 2 * margin - BELOW, keep)
+        beside = side[0] * side[1] > below[0] * below[1]        # wherever the picture gets larger
+        width, height = side if beside else below
+        # Cut more from the bottom than from the top, where the heads are.
+        photo = self.dither(ImageOps.fit(picture.convert("RGB"), (width, height), Image.Resampling.LANCZOS, centering=(0.5, 0.2)))
+        if beside:
+            x, y = margin, (size[1] - height) // 2
             left, right = x + width + 26, size[0] - MARGIN
             text(draw, (left, 30), HEADING[language], 15, right - left, "lm", BOLD, BLUE)
             paragraph(draw, (left, 58, right, size[1] - 110), title, 40, 18, THIN)
             text(draw, (left, size[1] - 66), artist, 21, right - left, "lm", BOLD)
             text(draw, (left, size[1] - 36), year, 19, right - left)
         else:
-            x, y = (size[0] - width) // 2, max((size[1] - BELOW - height) // 2, MARGIN)
+            x, y = (size[0] - width) // 2, max((size[1] - BELOW - height) // 2, margin)
             middle, room = size[0] / 2, size[0] - 2 * MARGIN
             text(draw, (middle, y + height + 27), title, 25, room, "mm", BOLD)
             text(draw, (middle, y + height + 56), f"{artist}, {year}", 18, room, "mm")
@@ -103,6 +109,15 @@ class Art(Plugin):
             self.state.update(title=title, artist=work["artist"], year=work["year"])
             return
         raise PluginError("Wikipedia does not have today's picture.")
+
+
+def largest(shape, width, height, keep):
+    """(width, height) of a picture that fills this room as well as it can.
+
+    shape: its width / height. Of the longer side, at least the part `keep` stays visible."""
+    if shape < width / height:
+        return min(width, round(height * shape / keep)), height
+    return width, min(height, round(width / shape / keep))
 
 
 def collection():
