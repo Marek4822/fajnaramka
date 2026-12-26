@@ -176,50 +176,76 @@ async function showNow() {
 
 // --- plugins --------------------------------------------------------------------
 
-async function showPlugins() {
+const pluginUis = new Map();      // kept, so an upload goes on while you look around
+
+function pluginUi(plugin) {
+  const known = pluginUis.get(plugin.id);
+  if (known) {
+    known.reload?.();
+    return known.node;
+  }
+  const entry = { node: el("div", { className: "plugin-ui" }) };
+  pluginUis.set(plugin.id, entry);
+  import(`/plugins/${plugin.id}/ui.js`)
+    .then((module) => module.default(entry.node, { base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll }))
+    .then((reload) => { entry.reload = reload && (() => attempt(reload)); })
+    .catch((error) => {
+      pluginUis.delete(plugin.id);
+      entry.node.textContent = `This plugin's page did not load: ${error.message}`;
+    });
+  return entry.node;
+}
+
+async function showPlugins(id) {
   const { plugins, broken } = await api("GET", "/api/plugins");
-  const list = $("#plugin-list");
-  const enabled = plugins.filter((p) => p.enabled).map((p) => p.id);
-  const savePlaylist = (ids) => attempt(() => api("PUT", "/api/playlist", { ids })).then(showPlugins).then(poll);
+  if (location.hash !== (id ? `#plugins/${id}` : "#plugins")) return;     // moved on meanwhile
+  const plugin = plugins.find((p) => p.id === id);
+  const failed = broken.find((b) => b.id === id);
+  $("#plugin-overview").hidden = Boolean(plugin || failed);
+  $("#plugin-detail").hidden = !(plugin || failed);
 
-  const cards = plugins.map((plugin) => {
-    const old = list.querySelector(`[data-id="${plugin.id}"] .plugin-ui`);
-    const place = enabled.indexOf(plugin.id);
-    const move = (step) => {
-      const ids = [...enabled];
-      ids.splice(place, 1);
-      ids.splice(place + step, 0, plugin.id);
-      savePlaylist(ids);
-    };
-    const toggle = el("input", { type: "checkbox", className: "switch", checked: plugin.enabled, ariaLabel: `Use ${plugin.name}` });
-    toggle.onchange = () => savePlaylist(toggle.checked ? [...enabled, plugin.id] : enabled.filter((id) => id !== plugin.id));
-    const form = el("form", { className: "fields" });
-    buildForm(form, plugin.settings, plugin.values, (key, value) =>
-      attempt(async () => { await api("PUT", `/api/plugins/${plugin.id}/settings`, { [key]: value }); toast("Saved. Used from the next refresh."); }));
+  if (plugin || failed) {
+    const enabled = plugins.filter((p) => p.enabled).map((p) => p.id);
+    $("#plugin-detail").replaceChildren(
+      el("a", { className: "back", href: "#plugins", textContent: "← All plugins" }),
+      plugin ? pluginCard(plugin, enabled) : el("section", { className: "card" }, el("h1", { textContent: id }),
+        el("p", { className: "problem", textContent: `Could not be loaded. ${failed.error}` })));
+    return;
+  }
+  const tile = (id, name, kind, note) =>
+    el("a", { className: `tile ${kind}`, href: `#plugins/${id}`, textContent: name, ariaLabel: `${name}, ${note}` });
+  $("#plugin-grid").replaceChildren(
+    ...plugins.map((p) => tile(p.id, p.name, `${p.enabled ? "on" : ""} ${p.error ? "failed" : ""}`, p.enabled ? "on" : "off")),
+    ...broken.map((b) => tile(b.id, b.id, "failed", "could not be loaded")));
+}
 
-    const ui = old || el("div", { className: "plugin-ui" });     // keeps a running upload alive
-    if (!old && plugin.ui) {
-      import(`/plugins/${plugin.id}/ui.js`)
-        .then((module) => module.default(ui, { base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll }))
-        .catch((error) => { ui.textContent = `This plugin's page did not load: ${error.message}`; });
-    }
-    const card = el("section", { className: "card plugin" },
-      el("div", { className: "plugin-head" },
-        el("div", {}, el("h2", { textContent: plugin.name }), el("p", { className: "muted", textContent: plugin.description })),
-        plugin.enabled ? el("div", { className: "order" },
-          enabled.length > 1 ? el("button", { textContent: "↑", ariaLabel: `Move ${plugin.name} up`, disabled: place === 0, onclick: () => move(-1) }) : null,
-          enabled.length > 1 ? el("button", { textContent: "↓", ariaLabel: `Move ${plugin.name} down`, disabled: place === enabled.length - 1, onclick: () => move(1) }) : null) : null,
-        plugin.enabled ? el("button", { textContent: "Show now", onclick: () => { command("show", plugin.id); toast(`${plugin.name} is on its way`); } }) : null,
-        toggle),
-      plugin.error ? el("p", { className: "problem", textContent: plugin.error }) : null,
-      plugin.settings.length ? form : null,
-      ui);
-    card.dataset.id = plugin.id;
-    return card;
-  });
-  const failed = broken.map((b) => el("section", { className: "card" },
-    el("h2", { textContent: b.id }), el("p", { className: "problem", textContent: `Could not be loaded. ${b.error}` })));
-  list.replaceChildren(...cards, ...failed);
+function pluginCard(plugin, enabled) {
+  const place = enabled.indexOf(plugin.id);
+  const savePlaylist = (ids) => attempt(() => api("PUT", "/api/playlist", { ids })).then(() => showPlugins(plugin.id)).then(poll);
+  const move = (step) => {
+    const ids = enabled.filter((id) => id !== plugin.id);
+    ids.splice(place + step, 0, plugin.id);
+    savePlaylist(ids);
+    toast(step < 0 ? "Moved earlier" : "Moved later");
+  };
+  const toggle = el("input", { type: "checkbox", className: "switch", checked: plugin.enabled, ariaLabel: `Use ${plugin.name}` });
+  toggle.onchange = () => savePlaylist(toggle.checked ? [...enabled, plugin.id] : enabled.filter((id) => id !== plugin.id));
+  const form = el("form", { className: "fields" });
+  buildForm(form, plugin.settings, plugin.values, (key, value) => attempt(async () => {
+    await api("PUT", `/api/plugins/${plugin.id}/settings`, { [key]: value });
+    toast("Saved. Used from the next refresh.");
+  }));
+  const showNow = () => { command("show", plugin.id); toast(`${plugin.name} is on its way`); };
+  return el("section", { className: "card plugin" },
+    el("div", { className: "plugin-head" },
+      el("div", {}, el("h1", { textContent: plugin.name }), el("p", { className: "muted", textContent: plugin.description })), toggle),
+    plugin.error ? el("p", { className: "problem", textContent: plugin.error }) : null,
+    plugin.enabled ? el("div", { className: "buttons" },
+      el("button", { textContent: "Show now", onclick: showNow }),
+      enabled.length > 1 ? el("button", { textContent: "Move earlier", disabled: place === 0, onclick: () => move(-1) }) : null,
+      enabled.length > 1 ? el("button", { textContent: "Move later", disabled: place === enabled.length - 1, onclick: () => move(1) }) : null) : null,
+    plugin.settings.length ? form : null,
+    plugin.ui ? pluginUi(plugin) : null);
 }
 
 // --- settings ---------------------------------------------------------------------
@@ -274,15 +300,20 @@ async function showSettings() {
 const pages = { now: showNow, plugins: showPlugins, settings: showSettings };
 
 function route() {
-  const page = location.hash.slice(1) in pages ? location.hash.slice(1) : "now";
+  const [name, detail] = location.hash.slice(1).split("/");
+  const page = Object.hasOwn(pages, name) ? name : "now";
   document.querySelectorAll("main").forEach((main) => { main.hidden = main.id !== page; });
   document.querySelectorAll("nav a").forEach((a) =>
     a.hash === `#${page}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  attempt(pages[page]);
+  attempt(() => pages[page](detail));
 }
 
 document.querySelectorAll("[data-command]").forEach((button) => {
-  button.onclick = () => command(button.dataset.command);
+  button.onclick = () => {
+    command(button.dataset.command);
+    // Afterwards, saving brings the photo back, also when the look stays the same.
+    if (button.dataset.command === "compare") $("#tuning-save").disabled = false;
+  };
 });
 $("#pause").onclick = () => attempt(async () => applyStatus(await api("POST", "/api/pause", { paused: !status?.paused })));
 $("#power").onclick = () => command(status?.power === "off" ? "on" : "off");

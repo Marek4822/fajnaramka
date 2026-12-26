@@ -43,11 +43,12 @@
 </main>
 
 <main id="plugins" hidden>
-  <div class="intro">
+  <div id="plugin-overview">
     <h1>Plugins</h1>
-    <p class="muted">The display goes through the ones that are on, from top to bottom.</p>
+    <p class="muted">Coloured ones are on, and take turns in this order. Pick one to change it.</p>
+    <div id="plugin-grid"></div>
   </div>
-  <div id="plugin-list"></div>
+  <div id="plugin-detail" hidden></div>
 </main>
 
 <main id="settings" hidden>
@@ -73,7 +74,9 @@
         <div class="buttons">
           <button class="primary" id="tuning-save" disabled>Save and update display</button>
           <button id="tuning-reset">Back to defaults</button>
+          <button data-command="compare">Compare looks on display</button>
         </div>
+        <p class="muted small">Compare puts the middle of the photo on the real display three times: Bright, Vivid, Natural. Choose the best one above and save.</p>
       </div>
     </div>
   </section>

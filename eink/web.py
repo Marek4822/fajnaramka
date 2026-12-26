@@ -78,7 +78,8 @@ def create_app(engine, load_errors, stop_event):
     @app.get("/api/preview.png")
     def preview():
         try:
-            tuning = {f["key"]: float(request.args[f["key"]]) for f in PICTURE if f["key"] in request.args}
+            tuning = {f["key"]: float(request.args[f["key"]]) if f["type"] == "slider" else request.args[f["key"]]
+                      for f in PICTURE if f["key"] in request.args}
         except ValueError:
             raise ValueError("Slider values must be numbers")
         image = engine.preview(fields.clean(PICTURE, tuning))

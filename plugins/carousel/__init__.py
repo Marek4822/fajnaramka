@@ -66,8 +66,12 @@ class Carousel(Plugin):
             id = self._pick()
             self.state.update(last=id, requested=None)
             self.caption = next(image["name"] for image in self.images if image["id"] == id)
-        with Image.open(self.folder / f"{id}.jpg") as image:
+        with Image.open(self._file(id)) as image:
             return imaging.fit(image, size, self.options["fit"])
+
+    def _file(self, id):
+        exact = self.folder / f"{id}.png"
+        return exact if exact.exists() else self.folder / f"{id}.jpg"
 
     # --- website ---
 
@@ -77,6 +81,8 @@ class Carousel(Plugin):
             with Image.open(upload.stream) as image:
                 if image.width * image.height > MAX_PIXELS:
                     raise ValueError("That picture has too many pixels (50 megapixels at most).")
+                # Already prepared for e-ink? Then keep every single dot.
+                exact = max(image.size) <= MAX_SIDE and image.format != "JPEG" and imaging.is_ready_made(image)
                 image.draft("RGB", (MAX_SIDE, MAX_SIDE))    # decodes big JPEGs at reduced size
                 image.thumbnail((MAX_SIDE * 2, MAX_SIDE * 2), Image.Resampling.BOX)
                 picture = ImageOps.exif_transpose(image)
@@ -89,7 +95,10 @@ class Carousel(Plugin):
         except Exception:
             raise ValueError("This file is not a picture I can read. Try JPG or PNG.")
         picture.thumbnail((MAX_SIDE, MAX_SIDE), Image.Resampling.LANCZOS)
-        picture.save(self.folder / f"{id}.jpg", quality=93, subsampling=0)
+        if exact:
+            picture.save(self.folder / f"{id}.png")
+        else:
+            picture.save(self.folder / f"{id}.jpg", quality=95, subsampling=0)
         picture.thumbnail(THUMB, Image.Resampling.LANCZOS)
         picture.save(self.folder / f"{id}.thumb.jpg", quality=82)
 
@@ -123,7 +132,7 @@ class Carousel(Plugin):
                 raise ValueError("No such picture")
             with self.lock:
                 self.state.update(images=[image for image in self.images if image["id"] != id])
-            for suffix in (".jpg", ".thumb.jpg"):
+            for suffix in (".jpg", ".png", ".thumb.jpg"):
                 (self.folder / (id + suffix)).unlink(missing_ok=True)
             return listing()
 

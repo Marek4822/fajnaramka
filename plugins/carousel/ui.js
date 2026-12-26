@@ -82,5 +82,7 @@ export default async function mount(root, { base, api, el, toast, attempt, poll 
   drop.ondragover = (event) => { event.preventDefault(); drop.classList.add("over"); };
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = (event) => { event.preventDefault(); drop.classList.remove("over"); upload([...event.dataTransfer.files]); };
-  draw(await api("GET", `${base}/images`));
+  const reload = async () => draw(await api("GET", `${base}/images`));
+  await reload();
+  return reload;      // called when the page is opened again
 }

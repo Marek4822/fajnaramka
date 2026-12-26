@@ -1,13 +1,17 @@
 """Turns any picture into something that looks good on a Spectra 6 panel.
 
-The panel has six inks, and none of them is a "pure" colour: its white is light
-grey, its green is dark. Waveshare's sample code pretends the inks are pure, so
-photos come out washed out and with wrong colours. Here we instead:
+First the user's brightness / contrast / saturation / sharpness are applied, then
+the picture is dithered to the six inks in one of three looks:
 
-  1. apply the user's brightness / contrast / saturation / sharpness,
-  2. squeeze every colour into the range the inks can really reach,
-  3. dither against the *real* ink colours, in (close to) linear light, because
-     that is how the eye blends neighbouring dots.
+  maker    like Waveshare's own samples: pretend the inks are pure colours.
+           Bright, with a lot of white, but colours are not exact.
+  vivid    use the real ink colours (its white is light grey, its green is dark)
+           and first squeeze every colour into the range they can reach.
+  natural  the same, but in (close to) linear light, which is how the eye blends
+           neighbouring dots. The most exact, and the darkest.
+
+A picture that is already made of the six pure colours, such as Waveshare's
+sample files, is shown dot for dot.
 
 Every heavy step runs inside Pillow's C code, which is what keeps it fast on a
 Pi Zero 2 W without needing numpy.
@@ -30,7 +34,8 @@ IDEAL = [ink[2] for ink in INKS]
 REAL = [ink[3] for ink in INKS]
 
 # Neutral values for the tuning sliders.
-NEUTRAL = {"brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0}
+LOOKS = ("maker", "vivid", "natural")
+NEUTRAL = {"look": "maker", "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0}
 
 LUT_SIZE = 17
 # Exponent of the space we dither in. 1.0 = as stored in the file (too bright),
@@ -179,6 +184,23 @@ def warm_up():
     _gamut_lut()
 
 
+def is_ready_made(image):
+    """True if the picture already consists of nothing but the six pure colours."""
+    colours = image.convert("RGB").getcolors(len(IDEAL))
+    return colours is not None and all(colour in IDEAL for _, colour in colours)
+
+
+def compare_looks(image, tuning):
+    """The middle of the picture three times, once in every look, left to right."""
+    width, height = image.size
+    canvas = _indexed(image.size, bytes([1]) * (width * height))
+    strip = (width - 8) // 3
+    middle = image.crop(((width - strip) // 2, 0, (width - strip) // 2 + strip, height))
+    for i, look in enumerate(LOOKS):
+        canvas.paste(convert(middle, tuning={**tuning, "look": look}), (i * (strip + 4), 0))
+    return canvas
+
+
 def convert(image, mode="photo", tuning=None):
     """RGB picture -> "P" image whose pixels are indexes into INKS.
 
@@ -186,7 +208,7 @@ def convert(image, mode="photo", tuning=None):
     which keeps text and flat shapes perfectly sharp.
     """
     image = image.convert("RGB")
-    if mode == "graphic":
+    if mode == "graphic" or is_ready_made(image):
         return _quantize(image, IDEAL, Image.Dither.NONE)
 
     t = {**NEUTRAL, **(tuning or {})}
@@ -198,7 +220,11 @@ def convert(image, mode="photo", tuning=None):
     if t["sharpness"]:
         image = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=int(t["sharpness"] * 100), threshold=2))
 
+    if t["look"] == "maker":
+        return _quantize(image, IDEAL, Image.Dither.FLOYDSTEINBERG)
     image = image.filter(_gamut_lut())
+    if t["look"] == "vivid":
+        return _quantize(image, REAL, Image.Dither.FLOYDSTEINBERG)
     image = image.point([round(_to_dither_space(v)) for v in range(256)] * 3)
     inks = [tuple(_to_dither_space(v) for v in colour) for colour in REAL]
     return _quantize(image, inks, Image.Dither.FLOYDSTEINBERG)

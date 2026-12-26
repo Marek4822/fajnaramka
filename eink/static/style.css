@@ -28,7 +28,6 @@ nav a[aria-current] { background: var(--ink); color: var(--wall); }
 
 main { max-width: 1240px; margin: auto; padding: 1rem 1.5rem 4rem; }
 #plugins, #settings { max-width: 860px; display: grid; gap: 1.25rem; }
-.intro { display: grid; gap: .25rem; }
 
 /* now showing */
 #now { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 3rem; align-items: center; }
@@ -75,11 +74,18 @@ input[type=range] { width: 100%; min-height: 28px; margin: 0; }
 .switch:checked::after { translate: 20px; }
 
 .card { background: var(--card); border-radius: 14px; padding: 1.5rem; display: grid; gap: 1rem; }
-#plugin-list { display: grid; gap: 1rem; }
+#plugin-overview, #plugin-detail { display: grid; gap: 1rem; }
+#plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1rem; margin-top: .5rem; }
+.tile { aspect-ratio: 1; display: grid; place-items: center; text-align: center; padding: 1rem; border-radius: 14px;
+  font-size: 1.1rem; font-weight: 650; line-height: 1.25; text-decoration: none; overflow-wrap: anywhere;
+  color: var(--ink); background: var(--card); border: 2px solid var(--line); }
+.tile.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.tile.failed { border-color: var(--danger); }
+.tile:hover { border-color: var(--ink); }
+.back { justify-self: start; color: var(--muted); font-weight: 550; text-decoration: none; padding: .5rem 0; }
+.back:hover { color: var(--ink); }
 .plugin-head { display: flex; align-items: center; gap: 1rem; }
-.plugin-head > div:first-child { flex: 1; min-width: 0; }
-.order { display: flex; gap: .25rem; }
-.order button { padding: 0; width: 44px; }
+.plugin-head > div { flex: 1; min-width: 0; }
 .plugin .fields { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .plugin-ui:empty { display: none; }
 
@@ -103,9 +109,7 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
   .card { padding: 1.1rem; }
   nav { position: fixed; z-index: 5; inset: auto 0 0; justify-content: space-around; background: var(--card);
     border-top: 1px solid var(--line); padding: .5rem .5rem calc(.5rem + env(safe-area-inset-bottom)); }
-  .plugin-head { flex-wrap: wrap; }
-  .plugin-head > div:first-child { flex-basis: 100%; }
-  .plugin-head .order { flex: 1; }
+  #plugin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #toast { bottom: 5rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

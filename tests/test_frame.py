@@ -52,14 +52,25 @@ class ImagingTest(unittest.TestCase):
 
     def test_white_and_black_stay_clean_in_photos(self):
         for colour, byte in (("white", 0x11), ("black", 0x00)):
-            packed = imaging.pack(imaging.convert(Image.new("RGB", (800, 480), colour)))
-            self.assertEqual(packed, bytes([byte]) * 192000)
+            near = Image.new("RGB", (800, 480), colour)
+            near.putpixel((799, 479), (90, 90, 90))     # so it does not count as ready-made
+            for look in imaging.LOOKS:
+                packed = imaging.pack(imaging.convert(near, tuning={"look": look}))
+                self.assertEqual(packed[:190000], bytes([byte]) * 190000)
+
+    def test_ready_made_picture_is_left_alone(self):
+        dots = imaging.convert(Image.effect_noise((800, 480), 90).convert("RGB"))
+        ready = imaging._indexed(dots.size, dots.tobytes())
+        ready.putpalette([v for c in imaging.IDEAL for v in c])
+        for look in imaging.LOOKS:
+            again = imaging.convert(ready.convert("RGB"), tuning={"look": look, "contrast": 1.3})
+            self.assertEqual(again.tobytes(), dots.tobytes())
 
     def test_every_ink_survives_the_gamut_mapping(self):
         for i, real in enumerate(imaging.REAL):
             black, white = imaging.REAL[0], imaging.REAL[1]
             source = tuple(min(max(round(255 * (v - b) / (w - b)), 0), 255) for v, b, w in zip(real, black, white))
-            data = imaging.convert(Image.new("RGB", (100, 100), source)).tobytes()
+            data = imaging.convert(Image.new("RGB", (100, 100), source), tuning={"look": "natural"}).tobytes()
             self.assertGreater(data.count(i) / len(data), 0.85, imaging.INKS[i][0])
 
 
@@ -234,6 +245,28 @@ class FrameTest(unittest.TestCase):
         today = next(p for p in self.call("GET", "/api/plugins")["plugins"] if p["id"] == "today")
         self.assertIn("ZeroDivisionError", today["error"])
 
+    def test_ready_made_upload_reaches_the_panel_dot_for_dot(self):
+        dots = imaging.convert(Image.effect_noise((800, 480), 90).convert("RGB"))
+        ready = dots.copy()
+        ready.putpalette([v for c in imaging.IDEAL for v in c])
+        file = io.BytesIO()
+        ready.convert("RGB").save(file, "BMP")
+        file.seek(0)
+        self.call("POST", "/api/plugins/carousel/images", data={"file": (file, "7in3e.bmp")})
+        self.idle(1)
+        self.assertEqual(self.driver.shown[0], imaging.pack(dots))
+
+    def test_compare_then_choose_brings_the_photo_back(self):
+        self.upload((120, 90, 60))
+        self.idle(1)
+        self.command("compare")
+        self.idle(2)
+        self.assertIn("Three looks", self.engine.status()["caption"])
+        self.call("PUT", "/api/settings", json={"look": "maker"})
+        self.idle(3)
+        self.assertEqual(self.driver.shown[2], self.driver.shown[0])
+        self.assertEqual(self.engine.status()["caption"], "a")
+
     def test_bad_input(self):
         self.assertEqual(self.http.post("/api/command/next", json={}).status_code, 403)
         self.call("PUT", "/api/settings", 400, json={"rotate": 1})
@@ -246,7 +279,7 @@ class FrameTest(unittest.TestCase):
     def test_preview_and_delete(self):
         id = self.upload("red")["images"][0]["id"]
         self.idle(1)
-        response = self.http.get("/api/preview.png?saturation=0.5")
+        response = self.http.get("/api/preview.png?saturation=0.5&look=vivid")
         self.assertEqual(response.mimetype, "image/png")
         self.assertEqual(self.http.get(f"/api/plugins/carousel/images/{id}/thumb").status_code, 200)
         self.assertEqual(self.call("DELETE", f"/api/plugins/carousel/images/{id}")["images"], [])

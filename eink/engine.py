@@ -35,6 +35,8 @@ TIMING = [
                   help="How often the plugin on screen updates. The carousel moves to its next picture."),
 ]
 PICTURE = [
+    fields.select("look", "Look", [("maker", "Bright, like Waveshare's samples"),
+                                   ("vivid", "Vivid"), ("natural", "Natural")]),
     fields.slider("saturation", "Colour", 0, 2, 0.05, 1.25),
     fields.slider("contrast", "Contrast", 0.5, 1.6, 0.05, 1.1),
     fields.slider("brightness", "Brightness", 0.5, 1.6, 0.05, 1.0),
@@ -47,7 +49,7 @@ MOUNTING = [
 ]
 ALL_SETTINGS = TIMING + PICTURE + MOUNTING
 
-COMMANDS = {"next", "refresh", "redraw", "show", "test", "off", "on"}
+COMMANDS = {"next", "refresh", "redraw", "show", "test", "compare", "off", "on"}
 
 
 class Engine:
@@ -82,7 +84,8 @@ class Engine:
         if self.state.get("power") != "off" and self.state.get("plugin"):
             if before["rotation"] != after["rotation"]:
                 self.command("refresh")
-            elif any(before[f["key"]] != after[f["key"]] for f in PICTURE):
+            elif any(before[f["key"]] != after[f["key"]] for f in PICTURE) \
+                    or (self.state.get("comparing") and "look" in incoming):
                 self.command("redraw")
         self.wake()
 
@@ -127,6 +130,9 @@ class Engine:
                 raise ValueError("The display is off. Turn it on first.")
             if name == "show" and argument not in self.playlist:
                 raise ValueError("Turn this plugin on first.")
+            if name == "compare" and (self.state.get("source_mode") != "photo"
+                                      or self.state.get("plugin") not in self.plugins):
+                raise ValueError("Put a photo on the display first.")
             if (name, argument) not in self._queue:     # impatient clicking is fine
                 self._queue.append((name, argument))
             self._cond.notify_all()
@@ -161,7 +167,7 @@ class Engine:
             "nothing_to_show": self.nothing_to_show,
             "plugin": state.get("plugin"),
             "plugin_name": name,
-            "caption": state.get("caption", ""),
+            "caption": "Three looks: Bright, Vivid, Natural" if state.get("comparing") else state.get("caption", ""),
             "shown_at": state.get("shown_at"),
             "frame": state.get("frame"),
             "size": state.get("size", list(self.canvas_size)),
@@ -266,6 +272,13 @@ class Engine:
                 self._run("refresh", None)
             else:
                 self._present(source, mode, force=True)
+        elif name == "compare":
+            source, _ = self._load_source()
+            if source is None:
+                raise ValueError("Put a photo on the display first.")
+            self._draw(imaging.compare_looks(source, self._tuning()), force=True, comparing=True)
+            now = time.time()       # leave time to look at it
+            self.state.update(plugin_since=now, rendered_at=now)
         elif name == "test":
             self._present(imaging.colour_bars(self.canvas_size), "graphic", force=True)
             now = time.time()
@@ -306,9 +319,15 @@ class Engine:
             return None
 
     def _present(self, image, mode, force=False):
+        picture = imaging.convert(image, mode, self._tuning())
+        self._draw(picture, force, source=image, source_mode=mode)
+
+    def _tuning(self):
         settings = self.settings
-        rotation = settings["rotation"]
-        picture = imaging.convert(image, mode, {f["key"]: settings[f["key"]] for f in PICTURE})
+        return {f["key"]: settings[f["key"]] for f in PICTURE}
+
+    def _draw(self, picture, force, source=None, comparing=False, **changes):
+        rotation = self.settings["rotation"]
         turned = {0: None, 90: Image.Transpose.ROTATE_90, 180: Image.Transpose.ROTATE_180,
                   270: Image.Transpose.ROTATE_270}[rotation]
         packed = imaging.pack(picture if turned is None else picture.transpose(turned))
@@ -318,13 +337,14 @@ class Engine:
         if digest == self.state.get("digest") and fresh and not force and not self.state.get("dirty"):
             return      # the very same picture is already there; spare the panel
 
-        self._save_png("source.png", image.convert("RGB"))
-        self._to_panel(lambda: self.driver.show(packed), picture, digest=digest, source_mode=mode)
+        if source is not None:
+            self._save_png("source.png", source.convert("RGB"))
+        self._to_panel(lambda: self.driver.show(packed), picture, digest=digest, comparing=comparing, **changes)
 
     def _turn_off(self):
         # Blank first: e-ink keeps its last picture even without power.
         blank = Image.new("RGB", self.canvas_size, "white")
-        self._to_panel(self.driver.clear, imaging.convert(blank, "graphic"), digest="blank")
+        self._to_panel(self.driver.clear, imaging.convert(blank, "graphic"), digest="blank", comparing=False)
         self.state.update(power="off", plugin=None, caption="")
 
     def _to_panel(self, draw, picture, **changes):
