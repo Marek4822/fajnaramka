@@ -322,8 +322,37 @@ class OnlinePluginsTest(unittest.TestCase):
             self.assertLess(abs((found - known).total_seconds()), 30 * 60, known)
         self.assertEqual([phase_number(a) for a in (359, 3, 45, 90, 120, 180, 200, 268, 300)], [0, 0, 1, 2, 3, 4, 5, 6, 7])
 
+    def test_moonrise_and_place(self):
+        from plugins.moon.phase import UTC, next_crossing, position
+        # Published by the US Naval Observatory
+        for start, at, rise, down in (((2026, 12, 26), (52.23, 21.01), (17, 40), (8, 45)),
+                                      ((2027, 1, 8), (52.23, 21.01), (7, 26), (15, 7)),
+                                      ((2026, 6, 15), (-33.87, 151.2), (22, 9), (6, 40))):
+            start = datetime.datetime(*start, tzinfo=UTC)
+            for known, rising in ((rise, True), (down, False)):
+                known = start.replace(hour=known[0], minute=known[1])
+                self.assertLess(abs((next_crossing(start, *at, rising) - known).total_seconds()), 180)
+        self.assertLess(abs(position(datetime.datetime(1992, 4, 12, tzinfo=UTC))[2] - 368410), 100)      # km, from Meeus
+        moon = self.plugins["moon"]
+        for latitude in ("90", "-90", "68"):        # up or down for days
+            moon.save_options({"place": f"{latitude}, 20"})
+            moon.render((800, 480))
+        found = {"results": [{"name": "Kraków", "latitude": 50.06, "longitude": 19.94}]}
+        with mock.patch.object(net, "get_json", side_effect=[net.NetError("down"), found, {}]) as asked:
+            self.assertIsNone(moon._place("krakow", "pl"))
+            self.assertIsNone(moon._place("krakow", "pl"))      # not again at once
+            moon.retry_at = 0
+            for _ in range(2):
+                self.assertEqual(moon._place("krakow", "pl"), {"name": "Kraków", "at": [50.06, 19.94]})
+            self.assertIsNone(moon._place("nowhere", "pl"))
+            self.assertIsNone(moon._place("nowhere", "pl"))
+            self.assertIsNone(moon._place("99, 200", "pl"))
+            self.assertEqual(asked.call_count, 3)
+            moon.save_options({"place": "nowhere", "language": "pl"})
+            moon.render((800, 480))                             # just without rise and set
+
     def test_drawn_plugins_in_every_style(self):
-        cases = [("moon", {}), ("year", {})] + [("clock", {"style": s, "date": d}) for d in (True, False)
+        cases = [("moon", {}), ("moon", {"moon": "photo", "place": "-33.9, 151.2"}), ("year", {})] + [("clock", {"style": s, "date": d}) for d in (True, False)
                  for s in ("classic", "station", "digital", "flip", "big", "words")]
         for id, options in cases:
             for language in ("en", "pl"):
