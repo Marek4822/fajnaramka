@@ -75,7 +75,7 @@ Restart the app, then turn the plugin on under Plugins. The settings form is mad
 | `key`, `key_url` | Adds a line to `keys.txt`. Read it with `self.api_key()`. |
 | `eink/net.py` | `get_json()` and `download()` with timeouts and safe error messages. |
 | `PluginError` | Raise it to show a message to the user as it is. |
-| `settings` | `select`, `toggle`, `slider`, `hours`, `text` from `eink/fields.py`. Read them with `self.options`. |
+| `settings` | `select`, `toggle`, `slider`, `hours`, `days`, `text` from `eink/fields.py`. Read them with `self.options`. |
 | `items()`, `render_item(item, size)` | For several things in one plugin, each with its own place in the carousel. See `plugins/carousel`. |
 | `preview(size, values)` | The preview on the plugin's page. Only needed to show unsaved input, see `plugins/note`. |
 | `self.redraw(item)` | Renders again if it is on the display, for example after a change on the website. |

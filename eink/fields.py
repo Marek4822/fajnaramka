@@ -24,9 +24,16 @@ def slider(key, label, min, max, step, default, help=""):
             "default": default, "help": help}
 
 
-def hours(key, label, default, help="", only_if=None):
-    """Parts of a 24 hour day, as [[5, 7], [14, 22.5]]. only_if: key of a toggle; hidden while that is off."""
-    return {"type": "hours", "key": key, "label": label, "default": default, "help": help, "only_if": only_if}
+def hours(key, label, default, help="", only_if=None, days=None):
+    """Parts of a 24 hour day, as [[5, 7], [14, 22.5]]. only_if: key of a toggle; hidden while that is off.
+    days: key of a days() setting; adds buttons to give single days of the week their own hours."""
+    return {"type": "hours", "key": key, "label": label, "default": default, "help": help, "only_if": only_if,
+            "days": days}
+
+
+def days(key, label):
+    """Hours of single days, as {"5": [[9, 23]], "6": []}: 0 is Monday, [] is closed. Shown by its hours() setting."""
+    return {"type": "days", "key": key, "label": label, "default": {}}
 
 
 def text(key, label, default="", help="", max_length=500):
@@ -50,6 +57,10 @@ def _merge(ranges):
     return merged
 
 
+def _are_ranges(value):
+    return isinstance(value, list) and len(value) <= 8 and all(_is_range(r) for r in value)
+
+
 def _check(field, value):
     kind = field["type"]
     if kind == "select" and value in [o["value"] for o in field["options"]] and not isinstance(value, bool):
@@ -61,8 +72,13 @@ def _check(field, value):
         return value
     if kind == "hours" and isinstance(value, list) and value:
         ranges = value if isinstance(value[0], list) else [value]       # older versions had just one
-        if len(ranges) <= 8 and all(_is_range(r) for r in ranges):
+        if _are_ranges(ranges):
             return _merge(ranges)
+    if kind == "days" and isinstance(value, dict) and set(value) <= set("0123456") \
+            and all(_are_ranges(ranges) for ranges in value.values()):
+        if len(value) == 7 and not any(value.values()):
+            raise ValueError("At least one day needs working hours. To stop everything, turn the display off.")
+        return {day: _merge(ranges) for day, ranges in sorted(value.items())}
     if kind == "text" and isinstance(value, str) and len(value) <= field["max_length"]:
         return value
     raise ValueError(f"{field['label']}: that value is not allowed")

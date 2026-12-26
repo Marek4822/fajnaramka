@@ -778,6 +778,25 @@ class FrameTest(unittest.TestCase):
         for bad in ([10, 5], [], [[1, 2], [5]], [[0, 25]]):
             self.call("PUT", "/api/settings", 400, json={"hours": bad})
 
+    def test_working_hours_of_single_days(self):
+        at = lambda day, hour: time.mktime((2026, 6, day, hour, 0, 0, 0, 0, -1))      # 1 June 2026 is a Monday
+        self.engine.save_settings({"hours_on": True, "hours": [[6, 22]],
+                                   "hours_by_day": {"5": [[20, 24], [9, 12]], "6": [[0, 2]], "2": []}})
+        self.assertEqual(self.engine.settings["hours_by_day"], {"2": [], "5": [[9, 12], [20, 24]], "6": [[0, 2]]})
+        for now, expected in ((at(1, 7), (True, at(1, 22))), (at(2, 23), (False, at(4, 6))),      # Wednesday is off
+                              (at(3, 12), (False, at(4, 6))), (at(6, 7), (False, at(6, 9))),
+                              (at(6, 21), (True, at(7, 2))), (at(7, 1), (True, at(7, 2))),        # Saturday night
+                              (at(7, 3), (False, at(8, 6)))):
+            self.assertEqual(self.engine._working_hours(now), expected)
+        self.engine.save_settings({"hours_by_day": {**{str(day): [] for day in range(6)}, "6": [[9, 10]]}})
+        self.assertEqual(self.engine._working_hours(at(7, 10)), (False, at(14, 9)))       # a week away
+        self.engine.save_settings({"hours": [[0, 24]], "hours_by_day": {"0": []}})
+        self.assertEqual(self.engine._working_hours(at(2, 0)), (True, at(8, 0)))
+        self.engine.save_settings({"hours_by_day": {}})
+        self.assertEqual(self.engine._working_hours(at(2, 0)), (True, None))
+        for bad in ({"7": []}, {"0": [[5, 3]]}, {"0": [5, 7]}, {"0": None}, [], {str(day): [] for day in range(7)}):
+            self.call("PUT", "/api/settings", 400, json={"hours_by_day": bad})
+
     def test_clock_refreshes_just_before_the_full_minutes(self):
         self.arrange("clock")
         self.idle(1)

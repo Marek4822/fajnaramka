@@ -43,7 +43,7 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
   form.onsubmit = (event) => event.preventDefault();
   const dependent = [];       // [node, key of the switch that shows it]
   const showDependent = (key, on) => dependent.forEach(([node, other]) => { if (other === key) node.hidden = !on; });
-  form.replaceChildren(...fields.map((field) => {
+  form.replaceChildren(...fields.filter((field) => field.type !== "days").map((field) => {
     const id = `field-${++fieldCount}`;
     const value = values[field.key];
     let input, output, read;
@@ -60,7 +60,7 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
       output = el("output", { textContent: value });
       read = () => Number(input.value);
     } else if (field.type === "hours") {
-      const node = hoursField(id, field, value, onChange);
+      const node = hoursField(field, values, onChange);
       if (field.only_if) {
         dependent.push([node, field.only_if]);
         node.hidden = !values[field.only_if];
@@ -87,17 +87,42 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
 }
 
 // Any number of time spans, to type or to drag. Saved in hours, handled in minutes.
+// With field.days, single days of the week can have their own.
 const DAY = 24 * 60;
-function hoursField(id, field, value, onChange) {
+const WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+function hoursField(field, values, onChange) {
   const time = (m) => [Math.floor(m / 60), m % 60].map((n) => String(n).padStart(2, "0")).join(":");
   const list = el("div", { className: "ranges" });
   const add = el("button", { type: "button", textContent: "Add more hours" });
-  let ranges = value;
+  let day = null;             // the chosen day, 0 is Monday; null is every day
+  const single = () => values[field.days] || {};
+  const hoursOf = (d) => single()[d] ?? values[field.key];
+  let ranges = hoursOf(day);
 
-  const save = async () => {
-    const saved = await onChange(field.key, ranges);
-    if (saved) { ranges = saved[field.key]; draw(); }      // overlapping ones come back joined
+  const store = async (key, value) => {
+    const saved = await onChange(key, value);
+    if (saved) values = saved;      // overlapping ones come back joined
+    ranges = hoursOf(day);
+    draw();
+    return saved;
   };
+  const save = () => day === null ? store(field.key, ranges) : store(field.days, { ...single(), [day]: ranges });
+
+  const choose = (d) => { day = d; ranges = hoursOf(day); draw(); };
+  const dayButton = (d, name, short) => el("button", { type: "button", textContent: short, ariaLabel: name, onclick: () => choose(d) });
+  const buttons = field.days ? [dayButton(null, "Every day", "Every day"), ...WEEK.map((name, d) => dayButton(d, name, name.slice(0, 3)))] : [];
+  const kind = el("select", { ariaLabel: "Hours of this day" }, ...[["same", "Same as every day"], ["own", "Its own hours"], ["off", "Asleep all day"]]
+    .map(([value, textContent]) => el("option", { value, textContent })));
+  kind.onchange = () => {
+    if (kind.value === "same") {
+      const { [day]: _, ...others } = single();
+      store(field.days, others);
+    } else {
+      ranges = kind.value === "off" ? [] : values[field.key];
+      save();
+    }
+  };
+  const summary = el("p", { className: "muted" });
   // The middle of the longest free stretch.
   const free = () => {
     const edges = [0, ...ranges.flat(), 24];
@@ -151,9 +176,15 @@ function hoursField(id, field, value, onChange) {
       const until = end || DAY;       // 00:00 as the end is midnight
       if (Number.isNaN(start + end) || start === until) toast("Type times such as 5:30 and 22:00.");
       if (Number.isNaN(start + end) || start === until || (start === +from.value && until === +to.value)) { show(); return; }
-      const parts = start < until ? [[start, until]] : [[start, DAY], [0, until]];      // through the night
-      ranges = ranges.toSpliced(index, 1, ...parts.map((part) => part.map((m) => m / 60)));
-      save();
+      const evening = [start / 60, (start < until ? until : DAY) / 60], morning = start < until ? [] : [[0, until / 60]];
+      if (day === null || !morning.length) {
+        ranges = ranges.toSpliced(index, 1, evening, ...morning);
+        save();
+      } else {                        // through the night: the rest belongs to the next day
+        const next = (day + 1) % 7;
+        store(field.days, { ...single(), [day]: ranges.with(index, evening), [next]: [...hoursOf(next), ...morning] })
+          .then((saved) => saved && toast(`Saved. The part after midnight is now in ${WEEK[next]}.`));
+      }
     });
     show();
     const remove = el("button", { type: "button", textContent: "Remove", hidden: ranges.length < 2,
@@ -162,12 +193,22 @@ function hoursField(id, field, value, onChange) {
     return el("div", { className: "range" }, typed, track, remove);
   }
   function draw() {
-    list.replaceChildren(...ranges.map(row));
-    add.hidden = !free();
+    const own = day === null || day in single();
+    list.replaceChildren(...(own ? ranges.map(row) : []));
+    add.hidden = !own || !ranges.length || !free();
+    kind.hidden = day === null;
+    kind.value = !own ? "same" : ranges.length ? "own" : "off";
+    summary.hidden = own;
+    summary.textContent = ranges.map((range) => range.map((hour) => time(Math.round(hour * 60))).join(" to ")).join(", ");
+    buttons.forEach((button, i) => {
+      button.ariaPressed = String(day === (i ? i - 1 : null));
+      button.classList.toggle("own", i > 0 && i - 1 in single());
+    });
   }
   draw();
   return el("div", { className: "field", role: "group", ariaLabel: field.label },
-    el("label", { textContent: field.label }), list, add, field.help ? el("small", { textContent: field.help }) : null);
+    el("label", { textContent: field.label }), buttons.length ? el("div", { className: "days" }, ...buttons) : null,
+    kind, summary, list, add, field.help ? el("small", { textContent: field.help }) : null);
 }
 
 // --- now showing --------------------------------------------------------------
@@ -178,6 +219,7 @@ let clockOffset = 0;      // the Pi's clock minus ours
 function duration(seconds) {
   seconds = Math.max(0, Math.round(seconds));
   const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
+  if (h >= 48) return `${Math.floor(h / 24)} days ${h % 24} h`;
   if (h) return `${h} h ${m} min`;
   if (m) return `${m} min ${String(seconds % 60).padStart(2, "0")} s`;
   return `${seconds} s`;

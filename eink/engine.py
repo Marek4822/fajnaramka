@@ -55,8 +55,10 @@ MOUNTING = [
 ]
 HOURS = [
     fields.toggle("hours_on", "Only work at certain hours"),
-    fields.hours("hours", "Works from - to", [[6, 22]], only_if="hours_on",
-                 help="Type a time or drag. Outside these hours the display is blank and asleep."),
+    fields.hours("hours", "Works from - to", [[6, 22]], only_if="hours_on", days="hours_by_day",
+                 help="Type a time or drag. Pick a day to give it its own hours; a dot marks those. "
+                      "Outside these hours the display is blank and asleep."),
+    fields.days("hours_by_day", "Hours of single days"),
 ]
 ALL_SETTINGS = TIMING + PICTURE + MOUNTING + HOURS
 
@@ -366,7 +368,8 @@ class Engine:
     def _working_hours(self, now):
         """(working now?, timestamp of the next switch or None)"""
         settings = self.settings
-        if not settings["hours_on"] or settings["hours"] == [[0, 24]]:
+        week = [settings["hours_by_day"].get(str(day), settings["hours"]) for day in range(7)]
+        if not settings["hours_on"] or all(ranges == [[0, 24]] for ranges in week):
             return True, None
         today = time.localtime(now)
 
@@ -374,8 +377,8 @@ class Engine:
             return time.mktime((today.tm_year, today.tm_mon, today.tm_mday + day,
                                 int(hour), round(hour % 1 * 60), 0, 0, 0, -1))
         spans = []
-        for day in (-1, 0, 1, 2):
-            for start, end in settings["hours"]:
+        for day in range(-1, 9):        # the next working day can be a week away
+            for start, end in week[(today.tm_wday + day) % 7]:
                 if spans and spans[-1][1] == at(start, day):    # goes on past midnight
                     spans[-1][1] = at(end, day)
                 else:
