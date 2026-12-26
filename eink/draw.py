@@ -2,7 +2,6 @@
 
 Only pure ink colours are used, so nothing gets dotted.
 """
-import math
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -159,8 +158,3 @@ def facts(draw, box, items, columns, size=19):
     width, height = (x1 - x0 - 12) / columns, (y1 - y0 - 8) / -(-len(items) // columns)
     for i, (label, value) in enumerate(items):
         fact(draw, x0 + 6 + width * (i % columns + 0.5), y0 + 4 + height * (i // columns + 0.5), label, value, width - 8, size)
-
-
-def star(draw, x, y, r):
-    points = [(r if i % 2 == 0 else r * 0.3, math.radians(45 * i)) for i in range(8)]
-    draw.polygon([(x + d * math.sin(a), y - d * math.cos(a)) for d, a in points], fill=BLUE)

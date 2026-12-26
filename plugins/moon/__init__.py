@@ -13,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
 from eink import net
-from eink.draw import BLACK, BLUE, BOLD, DAYS, WHITE, YELLOW, canvas, day_and_month, facts, pill, row, star
+from eink.draw import BLACK, BLUE, BOLD, DAYS, WHITE, YELLOW, canvas, day_and_month, facts, pill, row
 from eink.draw import text as write
 from eink.fields import select, text
 from eink.plugin import Plugin
@@ -114,8 +114,6 @@ class Moon(Plugin):
             draw.ellipse((middle - r, y0, middle + r, y0 + 2 * r), outline=BLACK, width=2)
         else:
             drawn_moon(image, middle, y0 + r, r, angle, south)
-        for x, y, size in ((-162, 34, 8), (-128, 196, 5), (150, 24, 5), (186, 52, 6), (126, 206, 6)):
-            star(draw, middle + x, y0 + y, size)
 
         if place:
             today = now.astimezone().replace(hour=0, minute=0)

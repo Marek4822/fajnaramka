@@ -2,7 +2,7 @@
 import calendar
 import datetime
 
-from eink.draw import BLACK, BLUE, BOLD, DAYS, GREEN, MONTHS, NORMAL, RED, WHITE, canvas, card, facts, font, pill, row, star, text
+from eink.draw import BLACK, BLUE, BOLD, DAYS, GREEN, MONTHS, NORMAL, RED, WHITE, canvas, card, facts, font, pill, row, text
 from eink.fields import select, toggle
 from eink.plugin import Plugin
 
@@ -52,8 +52,6 @@ class Today(Plugin):
         text(draw, (middle, name), DAYS[language][today.weekday()].capitalize(), 38, x1 - x0, "mm", BOLD)
         if holiday:
             text(draw, (middle, name + 38), holiday, 20, x1 - x0, "mm", BOLD, RED)
-        for x, y, r in ((-164, 62, 8), (-150, 196, 5), (152, 52, 5), (166, 178, 8)):
-            star(draw, middle + x, y0 + y, r)
         number, total = today.timetuple().tm_yday, 366 if calendar.isleap(today.year) else 365
         facts(draw, (x0, end, x1, y1), list(zip(WORDS[language], (str(today.isocalendar()[1]), str(number), str(total - number)))), 3, 22)
 

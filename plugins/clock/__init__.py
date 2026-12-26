@@ -7,7 +7,7 @@ import datetime
 import math
 import time
 
-from eink.draw import BLACK, BLUE, BOLD, DAYS, NORMAL, RED, WHITE, canvas, card, day_and_month, font, pill, star, text
+from eink.draw import BLACK, BLUE, BOLD, DAYS, NORMAL, RED, WHITE, canvas, card, day_and_month, font, pill, text
 from eink.fields import select, toggle
 from eink.plugin import Plugin
 
@@ -79,8 +79,6 @@ class Clock(Plugin):
             pill(draw, (640, 134), weekday, 22, 236)
             text(draw, (640, 238), str(now.day), 130, 230, "mm", BOLD)
             text(draw, (640, 342), date.split(" ", 1)[1], 32, 230, "mm", BOLD)
-            for x, y, r in ((530, 48, 9), (566, 24, 5), (748, 56, 6), (536, 436, 6), (736, 428, 9)):
-                star(draw, x, y, r)
             return 240, 240, 226
         card(draw, (40, 520, 440, 740))
         pill(draw, (240, 570), weekday, 24, 370)

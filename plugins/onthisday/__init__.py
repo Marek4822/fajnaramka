@@ -10,7 +10,7 @@ import time
 from PIL import Image, ImageDraw
 
 from eink import imaging, net
-from eink.draw import BLUE, BOLD, canvas, card, day_and_month, paragraph, pill, star, text
+from eink.draw import BLUE, BOLD, canvas, card, day_and_month, paragraph, pill, text
 from eink.fields import select
 from eink.plugin import Plugin, PluginError
 
@@ -68,8 +68,6 @@ class OnThisDay(Plugin):
         middle = (x0 + x1) / 2
         pill(draw, (middle, y0 + 16), f"{TITLE[language]}  ·  {day_and_month(today, language)}", 15, x1 - x0)
         text(draw, (middle, y0 + 78), str(year), 80, x1 - x0 - 80, "mm", BOLD)
-        for x, y, r in ((-150, 56, 8), (-122, 98, 5), (134, 52, 5), (152, 92, 8)):
-            star(draw, middle + x, y0 + y, r)
         card(draw, (x0, y0 + 128, x1, y1))
         paragraph(draw, (x0 + 18, y0 + 142, x1 - 16, y1 - 34), words, 26)
         text(draw, (x0 + 18, y1 - 18), "Wikipedia", 13, 200, "lm", BOLD, BLUE)
