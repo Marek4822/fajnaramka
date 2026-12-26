@@ -1,7 +1,7 @@
-"""Weather symbols in the panel's own inks, for a dark background."""
+"""Weather symbols in the panel's own inks, for a white background."""
 import math
 
-YELLOW, WHITE, BLACK = (255, 255, 0), (255, 255, 255), (0, 0, 0)
+YELLOW, BLUE, WHITE, BLACK = (255, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0)
 
 # https://www.weatherapi.com/docs/weather_conditions.json
 _CODES = {
@@ -23,48 +23,48 @@ def draw_icon(draw, code, cx, cy, size, night=False):
     u = size / 100
     x, y = cx - size / 2, cy - size / 2
     line = max(2, round(6 * u))
+    edge = 2 / u        # outlines are always 2 pixels
 
     def at(*points):
         return [(x + px * u, y + py * u) for px, py in points]
 
     def sun(sx, sy, r):
         if night:
-            draw.polygon(at(*_crescent(sx, sy, r * 1.25)), fill=YELLOW)
+            draw.polygon(at(*_crescent(sx, sy, r * 1.25)), fill=YELLOW, outline=BLACK, width=2)
             return
-        draw.ellipse(at((sx - r, sy - r), (sx + r, sy + r)), fill=YELLOW)
+        draw.ellipse(at((sx - r, sy - r), (sx + r, sy + r)), fill=YELLOW, outline=BLACK, width=2)
         for i in range(8):
             a = math.pi * i / 4
-            draw.line(at(*[(sx + math.cos(a) * d, sy + math.sin(a) * d) for d in (r * 1.4, r * 1.8)]), fill=YELLOW, width=line)
+            draw.line(at(*[(sx + math.cos(a) * d, sy + math.sin(a) * d) for d in (r * 1.4, r * 1.8)]), fill=BLACK, width=2)
 
-    def cloud(top, edge=0):
+    def cloud(top):
         def shape(grow, colour):
             for px, py, r in ((27, 34, 17), (50, 24, 24), (74, 33, 18)):
                 r += grow
                 draw.ellipse(at((px - r, top + py - r), (px + r, top + py + r)), fill=colour)
             draw.rectangle(at((27, top + 26 - grow), (74, top + 51 + grow)), fill=colour)
-        if edge:
-            shape(edge, BLACK)      # sets it apart from the sun behind it
-        shape(0, WHITE)
+        shape(edge / 2, BLACK)
+        shape(-edge / 2, WHITE)
 
     if kind == "sun":
         sun(50, 50, 25)
     elif kind == "partly":
         sun(*((58, 27, 19) if night else (66, 34, 19)))
-        cloud(38, edge=4)
+        cloud(38)
     elif kind == "cloud":
         cloud(24)
     elif kind == "fog":
         cloud(6)
         for i, (left, right) in enumerate(((14, 80), (24, 90))):
-            draw.line(at((left, 71 + 15 * i), (right, 71 + 15 * i)), fill=WHITE, width=line)
+            draw.line(at((left, 71 + 15 * i), (right, 71 + 15 * i)), fill=BLACK, width=line)
     else:
         cloud(4)
         for i, px in enumerate((28, 51, 74)):
             if kind == "snow" or (kind == "sleet" and i == 1):
                 py, r = 72 + 14 * (i % 2), 6
-                draw.ellipse(at((px - r, py - r), (px + r, py + r)), fill=WHITE)
+                draw.ellipse(at((px - r, py - r), (px + r, py + r)), fill=BLUE)
             elif not (kind == "thunder" and i == 1):
-                draw.line(at((px + 4, 66), (px - 5, 89)), fill=WHITE, width=line)
+                draw.line(at((px + 4, 66), (px - 5, 89)), fill=BLUE, width=line)
         if kind == "thunder":
             draw.polygon(at((54, 46), (36, 74), (49, 74), (42, 99), (66, 67), (53, 67), (62, 46)), fill=YELLOW, outline=BLACK)
 
