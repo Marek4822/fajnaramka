@@ -3,22 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#eff1f4">
 <title>fajnaramka</title>
 <link rel="icon" href="/static/icon.svg">
 <link rel="stylesheet" href="/static/style.css">
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
-<header>
+<header><div>
   <a class="brand" href="#now"><img src="/static/icon.svg" alt="" width="26" height="26">fajnaramka</a>
   <nav aria-label="Pages">
-    <a href="#now">Now<span> showing</span></a>
-    <a href="#carousel">Carousel</a>
-    <a href="#plugins">Plugins</a>
-    <a href="#settings">Settings</a>
+    <a href="#now"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 15.5l3.5-4 2.5 2.5 1.5-1.5 2.5 3"/></svg><b>Now<span> showing</span></b></a>
+    <a href="#carousel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="4" width="10" height="16" rx="2.5"/><path d="M3.5 7v10M20.5 7v10"/></svg><b>Carousel</b></a>
+    <a href="#plugins"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg><b>Plugins</b></a>
+    <a href="#settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg><b>Settings</b></a>
   </nav>
-</header>
+</div></header>
 
 <main id="now" hidden>
   <section class="stage">
@@ -26,20 +27,26 @@
       <div class="mat"><img id="picture" alt="What the display shows right now" hidden><p id="empty"></p></div>
     </div>
     <div class="inks" id="inks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div id="next-up" hidden>
+      <h2>Up next</h2>
+      <div id="next-items"></div>
+    </div>
   </section>
   <section class="side">
+   <div class="card">
     <div>
       <h1 id="title">Connecting…</h1>
       <p id="caption" class="muted"></p>
     </div>
     <p id="state" class="state" role="status"></p>
     <p id="problem" class="problem" role="alert" hidden></p>
-    <div class="buttons">
+    <div id="side-buttons">
       <button class="primary" data-command="next">Next</button>
-      <button data-command="refresh">Refresh this one</button>
+      <button data-command="refresh">Refresh</button>
       <button id="pause">Pause</button>
     </div>
-    <form id="timing" class="fields"></form>
+   </div>
+   <div class="card"><form id="timing" class="fields"></form></div>
   </section>
 </main>
 

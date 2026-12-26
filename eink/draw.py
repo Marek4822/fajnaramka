@@ -2,6 +2,7 @@
 
 Only pure ink colours are used, so nothing gets dotted.
 """
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,6 +13,12 @@ YELLOW, RED, BLUE, GREEN = (255, 255, 0), (255, 0, 0), (0, 0, 255), (0, 255, 0)
 THIN, NORMAL, BOLD = 250, 500, 650
 INTER = str(Path(__file__).with_name("fonts") / "Inter.ttf")
 ITALIC = str(Path(__file__).with_name("fonts") / "Inter-Italic.ttf")
+EMOJI_FONT = str(Path(INTER).with_name("NotoEmoji.ttf"))
+EMOJI = re.compile("([\U0001F000-\U0001FAFF\u2600-\u2712\u2714-\u27BF\u2B00-\u2BFF\u231A\u231B\u23E9-\u23FA\u2934\u2935\u203C\u2049])")
+# Skin colours and the invisible joiners between emoji.
+INVISIBLE = re.compile("[\uFE0E\uFE0F\u200D\u20E3\U0001F3FB-\U0001F3FF]")
+# This font marks the colour of a heart with stripes. A solid one looks better in one ink.
+HEARTS = re.compile("[\u2764\U0001F499-\U0001F49C\U0001F5A4\U0001F90D\U0001F90E\U0001F9E1\U0001FA75-\U0001FA77]")
 
 DAYS = {"en": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
         "pl": ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]}
@@ -30,6 +37,42 @@ def font(size, weight=NORMAL, italic=False):
     face = ImageFont.truetype(ITALIC if italic else INTER, size)
     face.set_variation_by_axes([min(max(size, 14), 32), weight])
     return face
+
+
+@lru_cache(maxsize=32)
+def emoji_font(size):
+    font = ImageFont.truetype(EMOJI_FONT, size)
+    font.set_variation_by_axes([600])
+    return font
+
+
+def readable(words):
+    """What someone typed, without characters that cannot be drawn."""
+    return HEARTS.sub("\u2665", INVISIBLE.sub("", words))
+
+
+def runs(words, size, weight=NORMAL, italic=False):
+    """[(text, font, is it an emoji?), ...], as the normal font has no emoji."""
+    return [(part, emoji_font(round(size * 0.9)), True) if EMOJI.match(part) else (part, font(size, weight, italic), False)
+            for part in EMOJI.split(words) if part]
+
+
+def wrap_runs(words, size, width):
+    """Lines of text that may have emoji. Words that are too long are cut."""
+    length = lambda line: sum(face.getlength(part) for part, face, _ in runs(line, size))
+    lines = [""]
+    for word in words.split():
+        longer = f"{lines[-1]} {word}".strip()
+        if length(longer) <= width:
+            lines[-1] = longer
+            continue
+        if lines[-1]:
+            lines.append("")
+        for letter in word:
+            if lines[-1] and length(lines[-1] + letter) > width:
+                lines.append("")
+            lines[-1] += letter
+    return lines
 
 
 def canvas(size):

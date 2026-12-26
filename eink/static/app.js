@@ -70,7 +70,7 @@ function buildForm(form, fields, values, onChange, onInput = () => {}) {
     input.addEventListener("change", () => onChange(field.key, read()));
     const label = el("label", { htmlFor: id }, field.label, output);
     const help = field.help ? el("small", { textContent: field.help }) : null;
-    if (field.type !== "toggle") return el("div", { className: "field" }, label, input, help);
+    if (field.type !== "toggle") return el("div", { className: field.type === "slider" ? "field" : "field row" }, label, input, help);
     label.append(input);
     return el("div", { className: "field" }, label, help);
   }));
@@ -177,6 +177,7 @@ function applyStatus(next) {
     ? "The display is off: blank, asleep, and not changing."
     : "Turning it off clears the picture and stops all changes until you turn it on again.";
   markCurrent();
+  showNext();
   tick();
 }
 
@@ -233,6 +234,20 @@ async function saveSettings(values) {
   });
   poll();
   return saved;
+}
+
+// The next few items, on the first page.
+let nextFor;
+async function showNext(again = false) {
+  if ($("#now").hidden || !status || (!again && nextFor === `${status.item} ${status.next_item}`)) return;
+  nextFor = `${status.item} ${status.next_item}`;
+  const { on } = await api("GET", "/api/carousel").catch(() => ({ on: [] }));
+  const place = on.findIndex((item) => item.id === status.next_item);
+  const next = [...on.slice(place), ...on.slice(0, place)].filter((item) => item.id !== status.item).slice(0, 4);
+  $("#next-up").hidden = place < 0 || !next.length;
+  $("#next-items").replaceChildren(...next.map((item) =>
+    el("button", { type: "button", title: "Preview", onclick: () => previewItem(item.id, item.name) },
+      el("span", { className: "shot" }, itemPicture(item)), el("b", { textContent: item.name }))));
 }
 
 async function showTiming(form) {
@@ -529,18 +544,21 @@ function pluginCard(plugin) {
   }));
   const showNow = () => { command("show", plugin.id); toast(`${plugin.name} is on its way`); };
   preview?.update();
-  return el("section", { className: "card plugin" },
+  const card = (...children) => el("div", { className: "card" }, ...children);
+  const buttons = plugin.enabled ? el("div", { className: "buttons" },
+    el("button", { textContent: "Show now", onclick: showNow }),
+    el("a", { className: "button", href: "#carousel", textContent: "Place in carousel" })) : null;
+  const settings = plugin.settings.length ? card(form) : null;
+  const own = plugin.ui ? card(pluginUi(plugin)) : null;       // such as the text of a note
+  const parts = el("div", { className: "plugin-parts" }, ...(plugin.has_items ? [buttons && card(buttons), settings, own] : [own, settings]));
+  return el("section", { className: "plugin" },
     el("div", { className: "plugin-head" },
-      el("img", { src: `/plugins/${plugin.id}/icon.svg`, alt: "", width: 56, height: 56 }),
+      el("img", { src: `/plugins/${plugin.id}/icon.svg`, alt: "" }),
       el("div", {}, el("h1", { textContent: plugin.name }), el("p", { className: "muted", textContent: plugin.description })), toggle),
     plugin.key_note ? el("p", { className: plugin.key_required ? "problem" : "muted small", textContent: plugin.key_note }) : null,
     plugin.error && plugin.error !== plugin.key_note ? el("p", { className: "problem", textContent: plugin.error }) : null,
-    preview?.node,
-    plugin.enabled ? el("div", { className: "buttons" },
-      el("button", { textContent: "Show now", onclick: showNow }),
-      el("a", { className: "button", href: "#carousel", textContent: "Place in carousel" })) : null,
-    plugin.settings.length ? form : null,
-    plugin.ui ? pluginUi(plugin) : null);
+    el("div", { className: `plugin-body ${preview && parts.childNodes.length ? "split" : ""}` },
+      preview ? el("div", { className: "card plugin-look" }, preview.node, buttons) : null, parts));
 }
 
 // --- settings ---------------------------------------------------------------------
@@ -609,7 +627,7 @@ async function showSettings() {
 
 // --- wiring -------------------------------------------------------------------------
 
-const pages = { now: () => showTiming($("#timing")), carousel: showCarousel, plugins: showPlugins, settings: showSettings };
+const pages = { now: () => { showNext(true); return showTiming($("#timing")); }, carousel: showCarousel, plugins: showPlugins, settings: showSettings };
 
 function route() {
   const [name, detail] = location.hash.slice(1).split("/");
@@ -638,7 +656,7 @@ document.querySelectorAll("[data-system]").forEach((button) => {
     });
   };
 });
-addEventListener("hashchange", () => { scrollTo(0, 0); route(); });
+addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
 document.addEventListener("visibilitychange", poll);
 setInterval(tick, 1000);
 route();

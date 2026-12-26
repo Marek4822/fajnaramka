@@ -6,11 +6,8 @@ b bold, i italic, u underlined, s crossed out, h marked, c colour, z size.
 """
 import json
 import re
-from functools import lru_cache
-from pathlib import Path
 
 from flask import jsonify, request
-from PIL import ImageFont
 
 from eink import draw as d
 from eink.fields import select
@@ -19,12 +16,6 @@ from eink.plugin import Plugin
 LONGEST = 400
 MARGIN = 44
 LINE = 1.25         # height of a line, in letter sizes
-EMOJI_FONT = str(Path(d.INTER).with_name("NotoEmoji.ttf"))
-EMOJI = re.compile("([\U0001F000-\U0001FAFF\u2600-\u2712\u2714-\u27BF\u2B00-\u2BFF\u231A\u231B\u23E9-\u23FA\u2934\u2935\u203C\u2049])")
-# Skin colours and the invisible joiners between emoji.
-INVISIBLE = re.compile("[\uFE0E\uFE0F\u200D\u20E3\U0001F3FB-\U0001F3FF]")
-# This font marks the colour of a heart with stripes. A solid one looks better in one ink.
-HEARTS = re.compile("[\u2764\U0001F499-\U0001F49C\U0001F5A4\U0001F90D\U0001F90E\U0001F9E1\U0001FA75-\U0001FA77]")
 COLOURS = {"black": d.BLACK, "blue": d.BLUE, "red": d.RED, "green": d.GREEN}
 SIZES = {"small": 0.65, "large": 1.6}
 
@@ -58,7 +49,7 @@ class Note(Plugin):
             raise ValueError("This text cannot be read") from None
 
     def _page(self, lines, size):
-        lines = [[{**piece, "t": HEARTS.sub("\u2665", INVISIBLE.sub("", piece["t"]))} for piece in line] for line in lines]
+        lines = [[{**piece, "t": d.readable(piece["t"])} for piece in line] for line in lines]
         words = " ".join(plain(lines).split())
         if not words:
             return None
@@ -125,13 +116,6 @@ def clean(lines):
 
 # --- measuring and drawing ---
 
-@lru_cache(maxsize=32)
-def emoji_font(size):
-    font = ImageFont.truetype(EMOJI_FONT, size)
-    font.set_variation_by_axes([600])
-    return font
-
-
 def factor(piece):
     return SIZES.get(piece.get("z"), 1)
 
@@ -143,9 +127,7 @@ def height(row):
 def parts(piece, letters):
     """[(text, font, is it an emoji?), ...]"""
     size = max(round(letters * factor(piece)), 8)
-    font = d.font(size, 780 if piece.get("b") else d.NORMAL, bool(piece.get("i")))
-    return [(part, emoji_font(round(size * 0.9)), True) if EMOJI.match(part) else (part, font, False)
-            for part in EMOJI.split(piece["t"]) if part]
+    return d.runs(piece["t"], size, 780 if piece.get("b") else d.NORMAL, bool(piece.get("i")))
 
 
 def length(piece, letters):

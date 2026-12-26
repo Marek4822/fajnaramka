@@ -1,10 +1,12 @@
 """The website: a small JSON API plus static files."""
 import io
 import logging
+from pathlib import Path
 
 from flask import Blueprint, Flask, jsonify, request, send_file, send_from_directory
 
 from . import fields, refine, system
+from .draw import INTER
 from .engine import HOURS, MOUNTING, PICTURE, TIMING
 from .plugin import PLUGIN_DIR
 
@@ -48,6 +50,10 @@ def create_app(engine, load_errors, stop_event):
     @app.get("/")
     def index():
         return app.send_static_file("index.html")
+
+    @app.get("/fonts/Inter.ttf")
+    def font():
+        return send_from_directory(Path(INTER).parent, "Inter.ttf", max_age=31536000)
 
     # --- display ---
 

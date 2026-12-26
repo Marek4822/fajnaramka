@@ -613,6 +613,41 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(dict(self.engine.state), before)
         self.idle(1)
 
+    def test_todo_list(self):
+        path = "/api/plugins/todo"
+        for bad in (None, "", "  ", 5, "x" * 121):
+            self.call("POST", f"{path}/things", 400, json={"text": bad})
+        for words in ("Milk 🥛", "Call  mum", "Bike"):
+            things = self.call("POST", f"{path}/things", json={"text": words})["things"]
+        self.assertEqual([t["text"] for t in things], ["Milk 🥛", "Call mum", "Bike"])
+        self.arrange("todo")
+        self.idle(1)
+        todo, engine = self.engine.plugins["todo"], self.engine
+        self.assertIsNone(todo.next_refresh(time.time()))
+        things = self.call("PUT", f"{path}/things/{things[0]['id']}", json={"done": True})["things"]
+        self.call("PUT", f"{path}/things/{things[1]['id']}", json={"text": "Call dad"})
+        # Waits until nobody changes anything for a moment, and at least a minute after the last refresh.
+        self.assertAlmostEqual(todo.next_refresh(0), time.time() + 20, delta=2)
+        self.assertAlmostEqual(engine._due()[1], engine.state["rendered_at"] + 60, delta=1)
+        self.assertEqual(self.http.get("/api/preview/item.png?id=todo").status_code, 200)
+        self.assertIsNotNone(todo.next_refresh(0))      # a preview does not count as shown
+        engine.state.update(rendered_at=time.time() - 90)
+        todo.state.update(changed=time.time() - 30)
+        engine.wake()
+        self.idle(2)
+        self.assertIsNone(todo.next_refresh(time.time()))
+        self.assertEqual(engine.status()["caption"], "To do: 2")
+        self.assertEqual([t["text"] for t in self.call("POST", f"{path}/clear", json={})["things"]], ["Call dad", "Bike"])
+        self.assertEqual(len(self.call("DELETE", f"{path}/things/{things[2]['id']}")["things"]), 1)
+        for count, words in ((60, "word " * 20), (60, "a"), (1, "x" * 120), (12, "Buy something nice 🎁")):
+            for done in (True, False):
+                todo.state.update(things=[{"id": str(i), "text": words, "done": done} for i in range(count)])
+                for size in ((800, 480), (480, 800)):
+                    self.assertTrue(imaging.is_ready_made(todo.render(size)))
+        todo.state.update(things=[{"id": "1", "text": "a", "done": True}])
+        todo.save_options({"done": "hide"})
+        self.assertIsNone(todo.render((800, 480)))
+
     def test_taking_out_the_one_on_display_goes_on_from_there(self):
         for name in "abc":
             self.upload({"a": "white", "b": "black", "c": "red"}[name], name)

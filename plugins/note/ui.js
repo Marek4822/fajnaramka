@@ -3,8 +3,8 @@ const css = `
 .note { display: grid; gap: .75rem; justify-items: start; }
 .note-tools { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
 .note-tools div { display: flex; gap: .3rem; }
-.note-tools button { min-width: 44px; padding: .3rem; display: grid; place-items: center; line-height: 1; }
-.note-tools button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
+.note-tools button { min-width: 44px; color: var(--ink); background: var(--field); padding: .3rem; display: grid; place-items: center; line-height: 1; }
+.note-tools button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); }
 .note-tools i.ink { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #0003; }
 .note-tools mark { background: #efde44; color: #191e21; padding: .2rem .4rem; border-radius: 3px; }
 .note-tools .wide { padding: .3rem .8rem; }
