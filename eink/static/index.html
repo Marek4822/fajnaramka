@@ -13,7 +13,8 @@
 <header>
   <a class="brand" href="#now"><img src="/static/icon.svg" alt="" width="26" height="26">fajnaramka</a>
   <nav aria-label="Pages">
-    <a href="#now">Now showing</a>
+    <a href="#now">Now<span> showing</span></a>
+    <a href="#carousel">Carousel</a>
     <a href="#plugins">Plugins</a>
     <a href="#settings">Settings</a>
   </nav>
@@ -34,7 +35,7 @@
     <p id="state" class="state" role="status"></p>
     <p id="problem" class="problem" role="alert" hidden></p>
     <div class="buttons">
-      <button class="primary" data-command="next">Next plugin</button>
+      <button class="primary" data-command="next">Next</button>
       <button data-command="refresh">Refresh this one</button>
       <button id="pause">Pause</button>
     </div>
@@ -42,10 +43,30 @@
   </section>
 </main>
 
+<main id="carousel" hidden>
+  <h1>Carousel</h1>
+  <p class="muted">These take turns on the display, from top to bottom. Drag them into the order you like.</p>
+  <section class="card">
+    <div class="buttons">
+      <a class="button" href="#plugins/carousel">Add pictures</a>
+      <button id="shuffle">Shuffle</button>
+    </div>
+    <ol id="rows"></ol>
+  </section>
+  <section class="card" id="left-out">
+    <h2>Not in the carousel</h2>
+    <div id="off-items"></div>
+  </section>
+  <section class="card">
+    <h2>Speed</h2>
+    <form id="speed" class="fields"></form>
+  </section>
+</main>
+
 <main id="plugins" hidden>
   <div id="plugin-overview">
     <h1>Plugins</h1>
-    <p class="muted">The ones with a green dot are on, and take turns in this order.</p>
+    <p class="muted">The ones with a green dot are on. Set their order on the <a href="#carousel">Carousel</a> page.</p>
     <div id="plugin-grid"></div>
   </div>
   <div id="plugin-detail" hidden></div>

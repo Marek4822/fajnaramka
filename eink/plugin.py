@@ -55,10 +55,20 @@ class Plugin:
         """
         raise NotImplementedError
 
+    def items(self):
+        """For a plugin with several things to show, such as photos. Each one gets its own
+        place in the carousel: [{"id": "a1", "name": "Beach", "image": "/address/of/thumbnail"}, ...]
+        Then render_item() is used instead of render(). None: the plugin is one thing."""
+        return None
+
+    def render_item(self, item, size):
+        """Like render(), for the item with this id."""
+        raise NotImplementedError
+
     def next_refresh(self, rendered):
         """When to render again (a timestamp), given when it was last rendered.
 
-        None: as often as the user chose under "Refresh the plugin every"."""
+        None: as often as the user chose under "Update plugins every". math.inf: never."""
         return None
 
     def routes(self, blueprint):
@@ -92,9 +102,13 @@ class Plugin:
         """Tell the frame there is new content, in case it had nothing to show."""
         self.engine.wake()
 
-    def show_now(self):
-        """Put this plugin on the display right away."""
-        self.engine.command("show", self.id)
+    def added(self, item):
+        """Tell the frame that items() has a new one, so it goes into the carousel."""
+        self.engine.add_item(self.id, item)
+
+    def show_now(self, item=None):
+        """Put this plugin, or one of its items, on the display right away."""
+        self.engine.command("show", f"{self.id}/{item}" if item else self.id)
 
     def dither(self, image):
         """A photo turned into dots of the six inks, with the user's picture settings.

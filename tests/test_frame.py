@@ -1,6 +1,7 @@
 """python3 -m unittest discover tests"""
 import datetime
 import io
+import json
 import sys
 import tempfile
 import time
@@ -381,6 +382,11 @@ class FrameTest(unittest.TestCase):
         time.sleep(0.1)
         self.assertEqual(len(self.driver.shown), shown)
 
+    def arrange(self, *items):
+        """Set the carousel; "a" stands for the photo with that name."""
+        photos = {i["name"]: i["id"] for part in self.engine.carousel() for i in part if i["image"]}
+        self.call("PUT", "/api/carousel", json={"items": [{"id": photos.get(i, i)} for i in items]})
+
     def command(self, name, **data):
         return self.call("POST", f"/api/command/{name}", json=data)
 
@@ -389,7 +395,7 @@ class FrameTest(unittest.TestCase):
         self.idle(1)
         self.assertEqual(self.driver.shown[0], b"\x11" * 192000)
         self.upload("black", "b.jpg")
-        self.command("refresh")
+        self.command("next")
         self.idle(2)
         self.assertEqual(self.driver.shown[1], b"\x00" * 192000)
         self.assertEqual(self.engine.status()["caption"], "b")
@@ -397,8 +403,8 @@ class FrameTest(unittest.TestCase):
     def test_next_switches_plugin_and_show_picks_a_picture(self):
         images = self.upload("white")["images"]
         self.idle(1)
-        images = self.upload("black")["images"]
-        self.call("PUT", "/api/playlist", json={"ids": ["carousel", "today"]})
+        self.upload("black", "b.jpg")
+        self.arrange("a", "today", "b")
         self.command("next")
         self.idle(2)
         self.assertEqual(self.engine.status()["plugin"], "today")
@@ -417,17 +423,71 @@ class FrameTest(unittest.TestCase):
     def test_timers(self):
         self.upload("white")
         self.idle(1)
-        self.upload("black")
-        now = time.time()
-        self.engine.state.update(rendered_at=now - 901)     # default refresh: 15 minutes
+        self.arrange("a", "today")
+        self.engine.state.update(rendered_at=time.time() - 901)     # a photo is not refreshed
+        self.assertEqual(self.engine._due()[0], "next")
+        self.engine.state.update(plugin_since=time.time() - 3601)   # default: 1 hour each
         self.engine.wake()
         self.idle(2)
-        self.assertAlmostEqual(self.engine.status()["next_change"]["at"], time.time() + 900, delta=3)
-        self.call("PUT", "/api/playlist", json={"ids": ["carousel", "today"]})
-        self.engine.state.update(plugin_since=now - 3601)   # default rotation: 1 hour
-        self.engine.wake()
-        self.idle(3)
         self.assertEqual(self.engine.status()["plugin"], "today")
+        change = self.engine.status()["next_change"]                # default refresh: 15 minutes
+        self.assertEqual(change["action"], "refresh")
+        self.assertAlmostEqual(change["at"], time.time() + 900, delta=3)
+        on, _ = self.engine.carousel()
+        self.engine.set_carousel([{"id": i["id"], "time": 300} for i in on])     # its own time
+        self.assertAlmostEqual(self.engine.status()["next_change"]["at"], time.time() + 300, delta=3)
+
+    def test_every_photo_has_its_own_place(self):
+        for name in "abc":
+            self.upload({"a": "white", "b": "black", "c": "red"}[name], name)
+        self.idle(1)
+        self.arrange("b", "clock", "a", "c")
+        for shown, expected in ((2, "c"), (3, "b"), (4, "clock"), (5, "a")):
+            self.command("next")
+            self.idle(shown)
+            status = self.engine.status()
+            self.assertEqual("clock" if status["plugin"] == "clock" else status["caption"], expected)
+        self.upload("blue", "d")
+        names = lambda part: [i["name"] for i in self.engine.carousel()[part]]
+        self.assertEqual(names(0), ["b", "Clock", "a", "c", "d"])
+        # Off and on again keeps the order.
+        self.engine.set_carousel([{"id": i["id"], "time": 300} for i in self.engine.carousel()[0]])
+        self.call("PUT", "/api/plugins/carousel/enabled", json={"enabled": False})
+        self.idle(6)
+        self.assertEqual(names(0), ["Clock"])
+        self.call("PUT", "/api/plugins/carousel/enabled", json={"enabled": True})
+        self.assertEqual(names(0), ["Clock", "b", "a", "c", "d"])
+        self.assertEqual({i["time"] for i in self.engine.carousel()[0]}, {300})
+
+    def test_taking_out_the_one_on_display_goes_on_from_there(self):
+        for name in "abc":
+            self.upload({"a": "white", "b": "black", "c": "red"}[name], name)
+        self.idle(1)
+        self.command("next")
+        self.idle(2)
+        self.arrange("a", "c")
+        self.idle(3)
+        self.assertEqual(self.engine.status()["caption"], "c")
+
+    def test_upgrade_from_a_list_of_plugins(self):
+        for name in "abc":
+            self.upload({"a": "white", "b": "black", "c": "red"}[name], name)
+        self.idle(1)
+        self.engine.stop()
+        engine = self.engine
+        photo = engine.state["item"].partition("/")[2]
+        old = {"playlist": ["today", "gone", "carousel"], "settings": {"rotate": 7200}}
+        (Path(self.temp.name) / "config.json").write_text(json.dumps(old))
+        state = {k: v for k, v in engine.state.items() if k not in ("item", "last_item")}
+        (Path(self.temp.name) / "display" / "state.json").write_text(json.dumps({**state, "plugin": "carousel", "last_plugin": "carousel"}))
+        engine.plugins["carousel"]._saved.update(order="newest")
+        self.boot()
+        time.sleep(0.4)
+        self.assertEqual(self.driver.shown, [])
+        self.assertEqual([i["name"] for i in self.engine.carousel()[0]], ["Today", "c", "b", "a"])
+        self.assertEqual(self.engine.status()["item"], f"carousel/{photo}")
+        self.assertIn("gone", [e["id"] for e in self.engine.config["carousel"]["on"]])
+        self.assertEqual(self.engine.settings["rotate"], 7200)
 
     def test_off_blanks_and_blocks_until_on(self):
         self.upload("black")
@@ -446,7 +506,7 @@ class FrameTest(unittest.TestCase):
         frame = self.engine.status()["frame"]
         self.upload("black")
         self.driver.fail = True
-        self.command("refresh")
+        self.command("next")
         wait_for(lambda: self.engine.error)
         self.assertEqual(self.engine.status()["frame"], frame)
         self.driver.fail = False
@@ -465,7 +525,7 @@ class FrameTest(unittest.TestCase):
 
     def test_portrait_is_turned_for_the_panel(self):
         self.call("PUT", "/api/settings", json={"rotation": 90})
-        self.call("PUT", "/api/playlist", json={"ids": ["today"]})
+        self.arrange("today")
         wait_for(lambda: self.driver.shown)
         self.idle(1)
         self.assertEqual(len(self.driver.shown[0]), 192000)
@@ -473,7 +533,7 @@ class FrameTest(unittest.TestCase):
 
     def test_crashing_plugin_is_skipped(self):
         self.engine.plugins["today"].render = lambda size: 1 / 0
-        self.call("PUT", "/api/playlist", json={"ids": ["today", "carousel"]})
+        self.arrange("today")
         self.upload("white")
         self.idle(1)
         self.assertEqual(self.engine.status()["plugin"], "carousel")
@@ -522,7 +582,7 @@ class FrameTest(unittest.TestCase):
             self.call("PUT", "/api/settings", 400, json={"hours": bad})
 
     def test_clock_refreshes_just_before_the_full_minutes(self):
-        self.call("PUT", "/api/playlist", json={"ids": ["clock"]})
+        self.arrange("clock")
         self.idle(1)
         clock, engine = self.engine.plugins["clock"], self.engine
         engine.refresh_seconds = 30
@@ -559,7 +619,9 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(self.http.post("/api/command/next", json={}).status_code, 403)
         self.call("PUT", "/api/settings", 400, json={"rotate": 1})
         self.call("PUT", "/api/settings", 400, json={"nope": 1})
-        self.call("PUT", "/api/playlist", 400, json={"ids": ["nope"]})
+        for bad in (None, ["clock"], [{"id": "nope"}], [{"id": "clock", "time": 7}], [{"id": "clock"}, {"id": "clock"}]):
+            self.call("PUT", "/api/carousel", 400, json={"items": bad})
+        self.call("PUT", "/api/plugins/carousel/enabled", 400, json={"enabled": True})      # no photos yet
         self.call("GET", "/api/preview.png?contrast=nan", 400)
         self.call("DELETE", "/api/plugins/carousel/images/..%2Fstate", 404)
         self.call("POST", "/api/plugins/carousel/images", 400, data={"file": (io.BytesIO(b"junk"), "x.jpg")})

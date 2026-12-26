@@ -62,7 +62,7 @@ def create_app(engine, load_errors, stop_event):
 
     @app.post("/api/command/<name>")
     def command(name):
-        engine.command(name, body().get("plugin"))
+        engine.command(name, body().get("item"))
         return jsonify(engine.status())
 
     @app.post("/api/pause")
@@ -95,21 +95,37 @@ def create_app(engine, load_errors, stop_event):
     def describe(plugin):
         return {"id": plugin.id, "name": plugin.name, "description": plugin.description,
                 "settings": plugin.settings, "values": plugin.options,
-                "enabled": plugin.id in engine.playlist, "error": engine.plugin_errors.get(plugin.id),
+                "enabled": any(id.partition("/")[0] == plugin.id for id in engine.playlist), "error": engine.plugin_errors.get(plugin.id),
                 "key_note": plugin.key_note, "key_required": plugin.key_required,
                 "ui": (PLUGIN_DIR / plugin.id / "ui.js").exists()}
 
     @app.get("/api/plugins")
     def plugins():
-        playlist = engine.playlist
+        playlist = list(dict.fromkeys(id.partition("/")[0] for id in engine.playlist))
         order = playlist + [id for id in engine.plugins if id not in playlist]
         return jsonify(plugins=[describe(engine.plugins[id]) for id in order],
                        broken=[{"id": id, "error": e} for id, e in load_errors.items()])
 
-    @app.put("/api/playlist")
-    def playlist():
-        engine.set_playlist(body().get("ids"))
-        return jsonify(engine.playlist)
+    @app.put("/api/plugins/<id>/enabled")
+    def plugin_enabled(id):
+        if id not in engine.plugins:
+            return jsonify(error="No such plugin"), 404
+        engine.set_enabled(id, bool(body().get("enabled")))
+        return jsonify(ok=True)
+
+    # --- carousel ---
+
+    @app.get("/api/carousel")
+    def get_carousel():
+        on, off = engine.carousel()
+        for item in on + off:
+            item["plugin_name"] = engine.plugins[item["plugin"]].name
+        return jsonify(on=on, off=off, times=TIMING[0]["options"], rotate=engine.settings["rotate"])
+
+    @app.put("/api/carousel")
+    def put_carousel():
+        engine.set_carousel(body().get("items"))
+        return get_carousel()
 
     @app.put("/api/plugins/<id>/settings")
     def plugin_settings(id):

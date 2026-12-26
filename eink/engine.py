@@ -30,10 +30,10 @@ _TIMES = [(3 * MINUTE, "3 minutes"), (5 * MINUTE, "5 minutes"), (10 * MINUTE, "1
           (12 * HOUR, "12 hours"), (24 * HOUR, "24 hours")]
 
 TIMING = [
-    fields.select("rotate", "Change plugin every", _TIMES, HOUR,
-                  help="How long one plugin stays before the next one takes over."),
-    fields.select("refresh", "Refresh the plugin every", [(0, "Never")] + _TIMES, 15 * MINUTE,
-                  help="How often the plugin on screen updates. The carousel moves to its next picture. The clock has its own setting."),
+    fields.select("rotate", "Change every", _TIMES, HOUR,
+                  help="How long a photo or plugin stays. You can give each its own time on the Carousel page."),
+    fields.select("refresh", "Update plugins every", [(0, "Never")] + _TIMES, 15 * MINUTE,
+                  help="How often a plugin gets new information while it is on display. The clock has its own setting."),
 ]
 PICTURE = [
     fields.select("look", "Look", [("clear", "Clear, finest dots"), ("inks", "Made for e-ink, more solid colour"),
@@ -79,6 +79,7 @@ class Engine:
         self._queue = []
         self._cond = threading.Condition()
         self._stopping = False
+        self._carousel_lock = threading.Lock()
         self._thread = threading.Thread(target=self._loop, name="display")
 
     # --- settings ---------------------------------------------------------
@@ -92,7 +93,7 @@ class Engine:
         before = self.settings
         self.config.update(settings={**before, **incoming})
         after = self.settings
-        if self.state.get("power") != "off" and self.state.get("plugin") and not self.state.get("asleep"):
+        if self.state.get("power") != "off" and self.state.get("item") and not self.state.get("asleep"):
             if before["rotation"] != after["rotation"]:
                 self.command("refresh")
             elif any(before[f["key"]] != after[f["key"]] for f in PICTURE) \
@@ -100,21 +101,106 @@ class Engine:
                 self.command("redraw")
         self.wake()
 
+    # --- the carousel -------------------------------------------------------
+    #
+    # A list of items that take turns. An item is a plugin ("clock") or one thing
+    # inside a plugin ("carousel/<photo>"). Saved as {"on": [...], "off": [...]} with
+    # entries like {"id": "clock", "time": 0}; "off" remembers order and times.
+
+    def known_items(self):
+        """{item id: {"plugin", "name", "image"}} of everything that could be shown."""
+        known = {}
+        for id, plugin in self.plugins.items():
+            try:
+                inside = plugin.items()
+            except Exception:
+                log.exception("plugin %s: items failed", id)
+                continue
+            if inside is None:
+                known[id] = {"plugin": id, "name": plugin.name, "image": None}
+            else:
+                known.update({f"{id}/{i['id']}": {"plugin": id, "name": i["name"], "image": i.get("image")} for i in inside})
+        return known
+
+    def _entries(self, which):
+        return list(self.config.get("carousel", {}).get(which, []))
+
     @property
     def playlist(self):
-        """Enabled plugin ids, in the order they are shown."""
-        saved = self.config.get("playlist")
-        if saved is None:
-            return [id for id, p in self.plugins.items() if p.enabled_by_default]
-        return [id for id in saved if id in self.plugins]
+        """Ids of the items in the carousel, in the order they are shown."""
+        known = self.known_items()
+        return [entry["id"] for entry in self._entries("on") if entry["id"] in known]
 
-    def set_playlist(self, ids):
-        if not isinstance(ids, list) or any(id not in self.plugins for id in ids) or len(set(ids)) != len(ids):
-            raise ValueError("Unknown plugin in the list")
+    def carousel(self):
+        """(items in the carousel, items left out), for the website."""
+        known, on = self.known_items(), self._entries("on")
+        off = self._entries("off")
+        listed = {entry["id"] for entry in on + off}
+        off += [{"id": id, "time": 0} for id in known if id not in listed]
+        return tuple([{**entry, **known[entry["id"]]} for entry in part if entry["id"] in known] for part in (on, off))
+
+    def set_carousel(self, items):
+        times = {0} | {seconds for seconds, _ in _TIMES}
+        known = self.known_items()
+        if not isinstance(items, list) or not all(
+                isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"] in known
+                and type(i.get("time", 0)) is int and i.get("time", 0) in times for i in items):
+            raise ValueError("The carousel has changed meanwhile. Reload the page and try again.")
+        if len({i["id"] for i in items}) != len(items):
+            raise ValueError("The same item is in the list twice")
+        with self._carousel_lock:
+            self._save_carousel([{"id": i["id"], "time": i.get("time", 0)} for i in items])
+
+    def set_enabled(self, plugin_id, enabled):
+        """Put everything of a plugin into the carousel, or take it out."""
+        with self._carousel_lock:
+            on, off = self.carousel()
+            keep = [i for i in on if i["plugin"] != plugin_id]
+            if enabled:
+                keep = on + [i for i in off if i["plugin"] == plugin_id]
+                if not any(i["plugin"] == plugin_id for i in keep):
+                    raise ValueError("There is nothing in it yet. Add something first.")
+            self._save_carousel([{"id": i["id"], "time": i["time"]} for i in keep])
+
+    def add_item(self, plugin_id, item):
+        """A new thing inside a plugin goes behind the others of that plugin."""
+        with self._carousel_lock:
+            on = self._entries("on")
+            places = [i for i, entry in enumerate(on) if entry["id"].startswith(plugin_id + "/")]
+            on.insert(places[-1] + 1 if places else len(on), {"id": f"{plugin_id}/{item}", "time": 0})
+            self._save_carousel(on)
+
+    def _save_carousel(self, on):
+        known, before = self.known_items(), self._entries("on")
         # Keep plugins that failed to load, so they return once they are fixed.
-        missing = [id for id in self.config.get("playlist") or [] if id not in self.plugins]
-        self.config.update(playlist=ids + missing)
+        lost = lambda entry: entry["id"].partition("/")[0] not in self.plugins
+        chosen = {entry["id"] for entry in on}
+        on = on + [entry for entry in before if lost(entry) and entry["id"] not in chosen]
+        chosen = {entry["id"] for entry in on}
+        off = [entry for entry in before + self._entries("off")
+               if entry["id"] not in chosen and (lost(entry) or entry["id"] in known)]
+        self.config.update(carousel={"on": on, "off": off})
+
+        # When the item on display is taken out, go on from its place, not from the start.
+        order, last = [entry["id"] for entry in before], self.state.get("last_item")
+        if last in order and last not in chosen:
+            self.state.update(last_item=next((id for id in reversed(order[:order.index(last)]) if id in chosen), None))
         self.wake()
+
+    def _upgrade(self):
+        """Older versions had a list of plugins, and the photos took turns inside theirs."""
+        if "carousel" in self.config:
+            return
+        ids = self.config.get("playlist")
+        if ids is None:
+            ids = [id for id, plugin in self.plugins.items() if plugin.enabled_by_default]
+        known = self.known_items()
+        on = [item for id in ids for item in ([i for i in known if known[i]["plugin"] == id] if id in self.plugins else [id])]
+        self.config.update(carousel={"on": [{"id": id, "time": 0} for id in on], "off": []})
+        current = self.state.get("plugin")
+        if current in self.plugins and current not in known:
+            current = f"{current}/{self.plugins[current].state.get('last')}"
+        self.state.update(item=current, last_item=current)
 
     @property
     def canvas_size(self):
@@ -123,6 +209,7 @@ class Engine:
     # --- called by the website ---------------------------------------------
 
     def start(self):
+        self._upgrade()
         self._thread.start()
 
     def stop(self):
@@ -141,10 +228,10 @@ class Engine:
                 raise ValueError("The display is off. Turn it on first.")
             if self.state.get("asleep") and name not in ("on", "off"):
                 raise ValueError("The display is asleep now. You can change its hours in Settings.")
-            if name == "show" and argument not in self.playlist:
-                raise ValueError("Turn this plugin on first.")
+            if name == "show" and not self._matching(argument):
+                raise ValueError("Add it to the carousel first.")
             if name == "compare" and (self.state.get("source_mode") != "photo"
-                                      or self.state.get("plugin") not in self.plugins):
+                                      or self._plugin(self.state.get("item")) is None):
                 raise ValueError("Put a photo on the display first.")
             if (name, argument) not in self._queue:     # impatient clicking is fine
                 self._queue.append((name, argument))
@@ -168,9 +255,10 @@ class Engine:
         state, settings, due = dict(self.state), self.settings, self._due()
         with self._cond:
             queued = [name for name, _ in self._queue]
-        plugin = self.plugins.get(state.get("plugin"))
+        item = state.get("item")
+        plugin = self._plugin(item)
         upcoming = self._candidates()
-        name = "Test card" if state.get("plugin") == TEST_CARD else plugin.name if plugin else None
+        name = "Test card" if item == TEST_CARD else plugin.name if plugin else None
         return {
             "power": state.get("power", "on"),
             "asleep": bool(state.get("asleep")),
@@ -180,13 +268,15 @@ class Engine:
             "queued": queued,
             "error": self.error,
             "nothing_to_show": self.nothing_to_show,
-            "plugin": state.get("plugin"),
+            "item": item,
+            "plugin": plugin.id if plugin else None,
             "plugin_name": name,
             "caption": "Four looks: Clear, Made for e-ink, Exact, Waveshare" if state.get("comparing") else state.get("caption", ""),
             "shown_at": state.get("shown_at"),
             "frame": state.get("frame"),
             "size": state.get("size", list(self.canvas_size)),
-            "next_plugin": self.plugins[upcoming[0]].name if upcoming else None,
+            "next_item": upcoming[0] if upcoming else None,
+            "next_name": self.known_items().get(upcoming[0], {}).get("name") if upcoming else None,
             "next_change": due and {"action": due[0], "at": due[1]},
             "started": state.get("rendered_at"),
             "timing": {f["key"]: settings[f["key"]] for f in TIMING},
@@ -249,24 +339,36 @@ class Engine:
         if state.get("paused") or not playlist:
             return None
         now, settings = time.time(), self.settings
-        current = state.get("plugin")
+        current = state.get("item")
         since, rendered = state.get("plugin_since", 0), state.get("rendered_at", 0)
         if current != TEST_CARD and current not in playlist:
             due = ("next", 0)
         elif max(since, rendered) > now + 5:    # clock went backwards (a Pi has no battery clock)
             due = ("refresh" if current in playlist else "next", 0)
         else:
-            due = ("next", since + settings["rotate"])
+            due = ("next", since + self._turn(current, settings))
             refresh = self._next_refresh(current, rendered, settings)
             if refresh and refresh < due[1]:
                 due = ("refresh", refresh)
         return due[0], max(due[1], self._retry_at)
 
+    def _turn(self, item, settings):
+        """How long this item stays, in seconds."""
+        own = next((entry["time"] for entry in self._entries("on") if entry["id"] == item), 0)
+        return own or settings["rotate"]
+
+    def _plugin(self, item):
+        return self.plugins.get(item.partition("/")[0]) if item else None
+
+    def _matching(self, id):
+        """The item with this id, or all items of the plugin with this id, next one first."""
+        return [item for item in self._candidates() if id in (item, item.partition("/")[0])]
+
     def _next_refresh(self, current, rendered, settings):
         if current == TEST_CARD:
             return None
         try:
-            own = self.plugins[current].next_refresh(rendered)
+            own = self._plugin(current).next_refresh(rendered)
             if own is not None:
                 return max(float(own), rendered + 60)       # a faulty plugin must not wear out the panel
         except Exception as error:
@@ -274,8 +376,8 @@ class Engine:
         return rendered + settings["refresh"] if settings["refresh"] else None
 
     def _candidates(self):
-        """Playlist starting after the current plugin and wrapping around to it."""
-        playlist, current = self.playlist, self.state.get("last_plugin")
+        """Playlist starting after the current item and wrapping around to it."""
+        playlist, current = self.playlist, self.state.get("last_item")
         if current in playlist:
             i = playlist.index(current) + 1
             return playlist[i:] + playlist[:i]
@@ -322,11 +424,11 @@ class Engine:
     # --- doing the work (display thread only) --------------------------------
 
     def _run(self, name, argument):
-        current = self.state.get("plugin")
+        current = self.state.get("item")
         if name == "off":
             if not self.state.get("asleep"):
                 self._blank()
-            self.state.update(power="off", asleep=False, plugin=None, caption="")
+            self.state.update(power="off", asleep=False, item=None, caption="")
         elif name == "sleep":
             self._blank()
             self.state.update(asleep=True)
@@ -343,9 +445,9 @@ class Engine:
                     self.state.update(power="on", asleep=True)      # already blank
                     return
                 self.state.update(power="on")
-                self._show_first([self.state.get("last_plugin")] + self._candidates())
+                self._show_first([self.state.get("last_item")] + self._candidates())
         elif name == "show":
-            self._show_first([argument])
+            self._show_first(self._matching(argument))
         elif name == "next":
             self._show_first(self._candidates())
         elif name == "refresh":
@@ -366,21 +468,21 @@ class Engine:
         elif name == "test":
             self._present(imaging.colour_bars(self.canvas_size), "graphic", force=True)
             now = time.time()
-            self.state.update(plugin=TEST_CARD, caption="", plugin_since=now, rendered_at=now)
+            self.state.update(item=TEST_CARD, caption="", plugin_since=now, rendered_at=now)
 
     def _show_first(self, ids, keep_turn=False):
-        """Show the first plugin in `ids` that has a picture."""
-        previous = self.state.get("plugin")
+        """Show the first item in `ids` that has a picture."""
+        previous = self.state.get("item")
         for id in dict.fromkeys(ids):
-            plugin = self.plugins.get(id)
+            plugin = self._plugin(id)
             if plugin is None or id not in self.playlist:
                 continue
-            image = self._render(plugin)
+            image = self._render(plugin, id.partition("/")[2])
             if image is None:
                 continue
             self._present(image, plugin.mode)
             now = time.time()
-            changes = dict(plugin=id, last_plugin=id, caption=str(plugin.caption or ""), rendered_at=now)
+            changes = dict(item=id, last_item=id, caption=str(plugin.caption or ""), rendered_at=now)
             if not (keep_turn and id == previous):
                 changes["plugin_since"] = now
             self.state.update(changes)
@@ -389,10 +491,10 @@ class Engine:
         self.nothing_to_show = True
         self._retry_at = time.time() + RETRY_AFTER
 
-    def _render(self, plugin):
+    def _render(self, plugin, inside):
         size = self.canvas_size
         try:
-            image = plugin.render(size)
+            image = plugin.render_item(inside, size) if inside else plugin.render(size)
             if image is not None and image.size != size:
                 raise ValueError(f"render() returned {image.size}, expected {size}")
             self.plugin_errors.pop(plugin.id, None)

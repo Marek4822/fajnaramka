@@ -1,4 +1,5 @@
-"""Photos uploaded through the website, one after another."""
+"""Photos uploaded through the website."""
+import math
 import random
 import re
 import threading
@@ -18,11 +19,10 @@ ID = re.compile(r"[0-9a-f]{32}")
 
 
 class Carousel(Plugin):
-    name = "Photo carousel"
-    description = "Your own pictures, one after another."
+    name = "Photos"
+    description = "Your own pictures. Each one has its own place in the carousel."
     enabled_by_default = True
     settings = [
-        select("order", "Order", [("added", "As added"), ("newest", "Newest first"), ("shuffle", "Shuffle")]),
         select("fit", "Pictures with another shape", [
             ("fill", "Crop to fill the screen"), ("blur", "Show whole, blurred edges"),
             ("white", "Show whole, white edges")]),
@@ -32,40 +32,32 @@ class Carousel(Plugin):
         self.lock = threading.Lock()
         self.folder = self.data_dir / "images"
         self.folder.mkdir(exist_ok=True)
+        # The order used to be a setting. Now it is made by hand, so start from what it was.
+        order, images = self._saved.get("order"), self.images
+        if order:
+            self.state.update(images=images[::-1] if order == "newest" else
+                              random.sample(images, len(images)) if order == "shuffle" else images)
+            self._saved.update(order=None)
 
     @property
     def images(self):
-        return self.state.get("images", [])     # [{"id", "name"}], oldest first
+        return self.state.get("images", [])     # [{"id", "name"}]
 
-    # --- choosing the picture ---
+    # --- in the frame's carousel, every photo is an item of its own ---
 
-    def _pick(self):
-        ids = [image["id"] for image in self.images]
-        requested, last = self.state.get("requested"), self.state.get("last")
-        if requested in ids:
-            return requested
-        order = self.options["order"]
-        if order == "shuffle":
-            # Work through a shuffled pile, so nothing repeats before all were shown.
-            pile = [id for id in self.state.get("pile", []) if id in ids]
-            if not pile:
-                pile = random.sample(ids, len(ids))
-                if len(pile) > 1 and pile[0] == last:
-                    pile.append(pile.pop(0))
-            self.state.update(pile=pile[1:])
-            return pile[0]
-        if order == "newest":
-            ids.reverse()
-        return ids[(ids.index(last) + 1) % len(ids)] if last in ids else ids[0]
+    def items(self):
+        return [{**image, "image": f"/api/plugins/{self.id}/images/{image['id']}/thumb"} for image in self.images]
 
-    def render(self, size):
-        with self.lock:
-            if not self.images:
-                return None
-            id = self._pick()
-            self.state.update(last=id, requested=None)
-            self.caption = next(image["name"] for image in self.images if image["id"] == id)
-        with Image.open(self._file(id)) as image:
+    def next_refresh(self, rendered):
+        return math.inf         # a photo does not change
+
+    def render_item(self, item, size):
+        name = next((image["name"] for image in self.images if image["id"] == item), None)
+        if name is None:
+            return None         # just deleted
+        self.caption = name
+        self.state.update(last=item)
+        with Image.open(self._file(item)) as image:
             return imaging.fit(image, size, self.options["fit"])
 
     def _file(self, id):
@@ -87,6 +79,7 @@ class Carousel(Plugin):
         name = re.sub(r"\.\w{1,5}$", "", upload.filename or "")[:80] or time.strftime("%Y-%m-%d")
         with self.lock:
             self.state.update(images=self.images + [{"id": id, "name": name}])
+        self.added(id)
 
     def routes(self, blueprint):
         def listing():
@@ -101,7 +94,6 @@ class Carousel(Plugin):
             if "file" not in request.files:
                 raise ValueError("No file was sent")
             self._add(request.files["file"])
-            self.changed()
             return listing()
 
         @blueprint.get("/images/<id>/thumb")
@@ -116,16 +108,12 @@ class Carousel(Plugin):
                 self.state.update(images=[image for image in self.images if image["id"] != id])
             for suffix in (".jpg", ".png", ".thumb.jpg"):
                 (self.folder / (id + suffix)).unlink(missing_ok=True)
+            self.changed()
             return listing()
 
         @blueprint.post("/images/<id>/show")
         def show(id):
             if id not in [image["id"] for image in self.images]:
                 raise ValueError("No such picture")
-            self.state.update(requested=id)     # first, the display thread reads it
-            try:
-                self.show_now()
-            except ValueError:
-                self.state.update(requested=None)
-                raise
+            self.show_now(id)
             return listing()

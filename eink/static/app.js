@@ -156,15 +156,15 @@ function applyStatus(next) {
   picture.hidden = !src;
   $("#empty").hidden = Boolean(src);
   $("#empty").textContent = updating ? "Drawing the first picture…"
-    : next.nothing_to_show ? "No pictures yet. Add some to the carousel on the Plugins page."
-    : "Nothing on the display yet. Turn on a plugin to begin.";
+    : next.nothing_to_show ? "Nothing in the carousel has a picture right now."
+    : "Nothing on the display yet. Add pictures or plugins on the Carousel page.";
   $("#frame").classList.toggle("updating", updating);
   $("#frame").classList.toggle("portrait", next.size[1] > next.size[0]);
   $("#frame").style.setProperty("--shape", `${next.size[0]} / ${next.size[1]}`);
 
   $("#title").textContent = off ? "Display is off" : next.asleep ? "Display is asleep" : next.plugin_name || "Nothing to show";
   $("#caption").textContent = off ? "Turn it on in Settings." : next.asleep ? "Outside its working hours." : next.caption;
-  const problem = next.error || (next.nothing_to_show && next.frame ? "No plugin has anything new to show." : "");
+  const problem = next.error || (next.nothing_to_show && next.frame ? "Nothing in the carousel has a picture right now." : "");
   $("#problem").textContent = problem;
   $("#problem").hidden = !problem;
 
@@ -176,6 +176,7 @@ function applyStatus(next) {
   $("#power-text").textContent = off
     ? "The display is off: blank, asleep, and not changing."
     : "Turning it off clears the picture and stops all changes until you turn it on again.";
+  markCurrent();
   tick();
 }
 
@@ -191,8 +192,8 @@ function tick() {
   else if (change) {
     const left = change.at - now;
     const what = change.action === "wake" ? "Wakes up in" : change.action === "sleep" ? "Goes to sleep in"
-      : change.action === "refresh" ? "Refreshes in" : status.next_plugin === status.plugin_name
-      ? "Next picture in" : `${status.next_plugin} in`;
+      : change.action === "refresh" ? "Refreshes in" : status.next_item === status.item || !status.next_name
+      ? "Checks again in" : `Next: ${status.next_name}, in`;
     line = left > 0 ? `${what} ${duration(left)}` : "Any moment now…";
     progress = 1 - left / Math.max(change.at - (status.started || status.shown_at || now), 1);
   }
@@ -219,8 +220,8 @@ async function poll() {
   pollTimer = setTimeout(poll, status?.busy || status?.queued.length ? 1500 : 5000);
 }
 
-async function command(name, plugin) {
-  await attempt(async () => applyStatus(await api("POST", `/api/command/${name}`, { plugin })));
+async function command(name, item) {
+  await attempt(async () => applyStatus(await api("POST", `/api/command/${name}`, { item })));
   poll();
 }
 
@@ -234,10 +235,164 @@ async function saveSettings(values) {
   return saved;
 }
 
-async function showNow() {
+async function showTiming(form) {
   const { values, timing } = await api("GET", "/api/settings");
-  buildForm($("#timing"), timing, values, (key, value) => saveSettings({ [key]: value }));
+  buildForm(form, timing, values, (key, value) => saveSettings({ [key]: value }));
 }
+
+// --- carousel -------------------------------------------------------------------
+
+let rows = [];      // the items in the carousel, as the server sent them
+let openRow = null; // id of the row whose menu is open
+
+function markCurrent() {
+  document.querySelectorAll("#rows li").forEach((row) => row.classList.toggle("current", row.dataset.id === status?.item));
+}
+
+async function showCarousel() {
+  await Promise.all([api("GET", "/api/carousel").then(drawCarousel), showTiming($("#speed"))]);
+}
+
+async function saveRows(next) {
+  try {
+    drawCarousel(await api("PUT", "/api/carousel", { items: next.map(({ id, time }) => ({ id, time })) }));
+  } catch (error) {
+    toast(error.message);
+    await attempt(async () => drawCarousel(await api("GET", "/api/carousel")));
+  }
+  poll();
+}
+
+const itemPicture = (item) => el("img", { src: item.image || `/plugins/${item.plugin}/icon.svg`, alt: "",
+  className: item.image ? "photo" : "", loading: "lazy", draggable: false });
+
+function drawCarousel({ on, off, times, rotate }) {
+  rows = on;
+  const timeName = (seconds) => times.find((t) => t.value === seconds).label;
+  $("#rows").replaceChildren(...on.map((item, place) => carouselRow(item, place, times, timeName, rotate)));
+  if (!on.length) $("#rows").append(el("li", { className: "muted", textContent: "Nothing yet. Add pictures, or a plugin from below." }));
+  $("#shuffle").disabled = on.length < 3;
+  $("#left-out").hidden = !off.length;
+  $("#off-items").replaceChildren(...off.map((item) => {
+    const add = el("button", { type: "button", ariaLabel: `Add ${item.name} to the carousel` },
+      itemPicture(item), el("span", { textContent: item.name }), el("b", { textContent: "Add" }));
+    add.onclick = () => saveRows([...rows, item]);
+    return add;
+  }));
+  markCurrent();
+}
+
+function carouselRow(item, place, times, timeName, rotate) {
+  const moveTo = async (to, focus) => {
+    if (to < 0 || to >= rows.length) return;
+    await saveRows(rows.toSpliced(place, 1).toSpliced(to, 0, item));
+    $("#rows").children[to]?.querySelector(focus)?.focus();
+  };
+  const grip = el("button", { type: "button", className: "grip", title: "Drag to move",
+    ariaLabel: `Move ${item.name}, place ${place + 1} of ${rows.length}. Use the arrow keys.` });
+  grip.onkeydown = (event) => {
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (step) { event.preventDefault(); moveTo(place + step, ".grip"); }
+  };
+
+  const time = el("select", { ariaLabel: `Time on display for ${item.name}` },
+    el("option", { value: 0, textContent: `Normal (${timeName(rotate)})` }),
+    ...times.map((t) => el("option", { value: t.value, textContent: t.label })));
+  time.value = item.time;
+  time.onchange = () => saveRows(rows.with(place, { ...item, time: +time.value }));
+  const button = (label, onclick, disabled = false) => el("button", { type: "button", textContent: label, onclick, disabled });
+  const menu = el("div", { className: "row-menu", hidden: openRow !== item.id },
+    el("label", {}, "Time on display", time),
+    el("div", { className: "buttons" },
+      button("Show now", () => { command("show", item.id); toast(`${item.name} is on its way`); }),
+      button("Move to top", () => moveTo(0, ".more"), place === 0),
+      button("Move to bottom", () => moveTo(rows.length - 1, ".more"), place === rows.length - 1),
+      el("a", { className: "button", href: `#plugins/${item.plugin}`, textContent: item.image ? "Photo settings" : "Settings" }),
+      button("Take out", () => saveRows(rows.toSpliced(place, 1)))));
+  const more = el("button", { type: "button", className: "more", ariaLabel: `Options for ${item.name}`, ariaExpanded: String(!menu.hidden) });
+  more.onclick = () => {
+    const open = menu.hidden;
+    closeMenus();
+    menu.hidden = !open;
+    more.ariaExpanded = String(open);
+    openRow = open ? item.id : null;
+  };
+
+  const row = el("li", {}, grip, itemPicture(item),
+    el("div", { className: "row-name" }, el("b", { textContent: item.name, title: item.name }),
+      el("small", {}, el("i", { textContent: "Showing now" }), item.time ? timeName(item.time) : item.image ? item.plugin_name : "Plugin")),
+    more, menu);
+  row.dataset.id = item.id;
+  row.onpointerdown = (event) => {
+    // A finger has to use the grip, because elsewhere it scrolls the page.
+    const onGrip = event.target === grip;
+    if (event.button || !event.isPrimary || (!onGrip && (event.pointerType !== "mouse" || event.target.closest("button, select, a, .row-menu")))) return;
+    dragRow(row, event);
+  };
+  return row;
+}
+
+function closeMenus() {
+  openRow = null;
+  document.querySelectorAll(".row-menu").forEach((menu) => { menu.hidden = true; });
+  document.querySelectorAll(".more").forEach((more) => { more.ariaExpanded = "false"; });
+}
+
+function dragRow(row, start) {
+  const list = row.parentNode;
+  let y = start.clientY, grab = 0, shift = 0, moving = false, frame;
+
+  const place = () => {
+    const wanted = y - grab;
+    // The others move around the dragged row. It stays in the page, or a touch would be lost.
+    for (;;) {
+      const box = row.getBoundingClientRect(), top = box.top - shift;
+      const above = row.previousElementSibling, below = row.nextElementSibling;
+      if (below && wanted > top + below.offsetHeight / 2) list.insertBefore(below, row);
+      else if (above && wanted < top - above.offsetHeight / 2) row.after(above);
+      else { shift = wanted - top; row.style.translate = `0 ${shift}px`; return; }
+    }
+  };
+  const scroll = () => {
+    const edge = 90, low = innerHeight - edge;
+    const speed = y < edge ? y - edge : y > low ? y - low : 0;
+    if (speed) { scrollBy(0, speed / 6); place(); }
+    frame = requestAnimationFrame(scroll);
+  };
+  const move = (event) => {
+    if (event.pointerId !== start.pointerId) return;
+    y = event.clientY;
+    if (!moving) {
+      if (Math.abs(y - start.clientY) < 5) return;
+      moving = true;
+      closeMenus();
+      grab = Math.min(Math.max(start.clientY - row.getBoundingClientRect().top, 0), row.offsetHeight);
+      row.classList.add("dragging");
+      scroll();
+    }
+    place();
+  };
+  const end = (event) => {
+    if (event.type === "keydown" ? event.key !== "Escape" : event.pointerId !== start.pointerId) return;
+    events.abort();
+    cancelAnimationFrame(frame);
+    if (!moving) return;
+    row.classList.remove("dragging");
+    row.style.translate = "";
+    const order = [...list.children].map((node) => node.dataset.id);
+    const before = rows.map((item) => item.id);
+    if (event.type !== "pointerup") list.append(...before.map((id) => [...list.children].find((node) => node.dataset.id === id)));
+    else if (order.some((id, i) => id !== before[i])) saveRows(order.map((id) => rows.find((item) => item.id === id)));
+  };
+  const events = new AbortController(), options = { signal: events.signal };
+  addEventListener("pointermove", move, options);
+  for (const type of ["pointerup", "pointercancel", "keydown"]) addEventListener(type, end, options);
+}
+
+$("#shuffle").onclick = () => {
+  const mixed = rows.map((item) => [Math.random(), item]).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
+  saveRows(mixed);
+};
 
 // --- plugins --------------------------------------------------------------------
 
@@ -270,10 +425,9 @@ async function showPlugins(id) {
   $("#plugin-detail").hidden = !(plugin || failed);
 
   if (plugin || failed) {
-    const enabled = plugins.filter((p) => p.enabled).map((p) => p.id);
     $("#plugin-detail").replaceChildren(
       el("a", { className: "back", href: "#plugins", textContent: "← All plugins" }),
-      plugin ? pluginCard(plugin, enabled) : el("section", { className: "card" }, el("h1", { textContent: id }),
+      plugin ? pluginCard(plugin) : el("section", { className: "card" }, el("h1", { textContent: id }),
         el("p", { className: "problem", textContent: `Could not be loaded. ${failed.error}` })));
     return;
   }
@@ -285,17 +439,13 @@ async function showPlugins(id) {
     ...broken.map((b) => tile(b.id, b.id, "failed", "could not be loaded")));
 }
 
-function pluginCard(plugin, enabled) {
-  const place = enabled.indexOf(plugin.id);
-  const savePlaylist = (ids) => attempt(() => api("PUT", "/api/playlist", { ids })).then(() => showPlugins(plugin.id)).then(poll);
-  const move = (step) => {
-    const ids = enabled.filter((id) => id !== plugin.id);
-    ids.splice(place + step, 0, plugin.id);
-    savePlaylist(ids);
-    toast(step < 0 ? "Moved earlier" : "Moved later");
-  };
+function pluginCard(plugin) {
   const toggle = el("input", { type: "checkbox", className: "switch", checked: plugin.enabled, ariaLabel: `Use ${plugin.name}` });
-  toggle.onchange = () => savePlaylist(toggle.checked ? [...enabled, plugin.id] : enabled.filter((id) => id !== plugin.id));
+  toggle.onchange = async () => {
+    await attempt(() => api("PUT", `/api/plugins/${plugin.id}/enabled`, { enabled: toggle.checked }));
+    await showPlugins(plugin.id);
+    poll();
+  };
   const form = el("form", { className: "fields" });
   buildForm(form, plugin.settings, plugin.values, (key, value) => attempt(async () => {
     await api("PUT", `/api/plugins/${plugin.id}/settings`, { [key]: value });
@@ -310,8 +460,7 @@ function pluginCard(plugin, enabled) {
     plugin.error && plugin.error !== plugin.key_note ? el("p", { className: "problem", textContent: plugin.error }) : null,
     plugin.enabled ? el("div", { className: "buttons" },
       el("button", { textContent: "Show now", onclick: showNow }),
-      enabled.length > 1 ? el("button", { textContent: "Move earlier", disabled: place === 0, onclick: () => move(-1) }) : null,
-      enabled.length > 1 ? el("button", { textContent: "Move later", disabled: place === enabled.length - 1, onclick: () => move(1) }) : null) : null,
+      el("a", { className: "button", href: "#carousel", textContent: "Place in carousel" })) : null,
     plugin.settings.length ? form : null,
     plugin.ui ? pluginUi(plugin) : null);
 }
@@ -321,7 +470,7 @@ function pluginCard(plugin, enabled) {
 async function showActive() {
   const active = (await api("GET", "/api/plugins")).plugins.filter((p) => p.enabled);
   const turnOff = (plugin) => attempt(async () => {
-    await api("PUT", "/api/playlist", { ids: active.filter((p) => p !== plugin).map((p) => p.id) });
+    await api("PUT", `/api/plugins/${plugin.id}/enabled`, { enabled: false });
     toast(`${plugin.name} is off`);
     await showActive();
     poll();
@@ -382,7 +531,7 @@ async function showSettings() {
 
 // --- wiring -------------------------------------------------------------------------
 
-const pages = { now: showNow, plugins: showPlugins, settings: showSettings };
+const pages = { now: () => showTiming($("#timing")), carousel: showCarousel, plugins: showPlugins, settings: showSettings };
 
 function route() {
   const [name, detail] = location.hash.slice(1).split("/");
