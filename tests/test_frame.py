@@ -1,4 +1,5 @@
 """python3 -m unittest discover tests"""
+import datetime
 import io
 import sys
 import tempfile
@@ -123,8 +124,9 @@ def weather_answer(code=1003, is_day=1):
                humidity=86, is_day=is_day, condition=condition)
     day = dict(maxtemp_c=2.1, maxtemp_f=35.8, mintemp_c=-4.6, mintemp_f=23.7, daily_chance_of_rain=20,
                daily_chance_of_snow=70, condition=condition)
-    return {"location": {"name": "Warsaw"}, "current": now, "forecast": {"forecastday": [
-        {"date": f"2026-12-{d}", "day": day, "astro": {"sunrise": "07:44 AM", "sunset": "03:28 PM"}} for d in (26, 27, 28)]}}
+    return {"location": {"name": "Warsaw", "localtime": "2026-12-26 11:40"}, "current": now, "forecast": {"forecastday": [
+        {"date": f"2026-12-{d}", "day": day, "hour": [
+            {"time": f"2026-12-{d} {h:02}:00", "temp_c": h / 4 - 4, "temp_f": h / 2 + 25, "chance_of_rain": h * 3} for h in range(24)], "astro": {"sunrise": "07:44 AM", "sunset": "03:28 PM"}} for d in (26, 27, 28)]}}
 
 
 class OnlinePluginsTest(unittest.TestCase):
@@ -167,6 +169,27 @@ class OnlinePluginsTest(unittest.TestCase):
         bad = net.NetError("x", 401, {"error": {"code": 2006, "message": "API key is invalid."}})
         with mock.patch.object(net, "get_json", side_effect=bad), self.assertRaisesRegex(PluginError, "not valid"):
             weather.render((800, 480))
+
+    def test_weather_draws_every_condition_in_both_styles(self):
+        from plugins.weather import daylight
+        from plugins.weather.icons import KINDS
+        weather = self.plugins["weather"]
+        self.fill_in("weatherapi", "abc")
+        bare = weather_answer()     # only the fields that are really needed
+        del bare["location"]["localtime"]
+        for day in bare["forecast"]["forecastday"]:
+            del day["hour"], day["astro"]
+        for style in ("scene", "simple"):
+            weather.save_options({"style": style})
+            for answer in [weather_answer(code, code % 2) for code in list(KINDS)[::4] + [9999]] + [bare]:
+                weather.cache = None
+                with mock.patch.object(net, "get_json", return_value=answer):
+                    image = weather.render((800, 480))
+                self.assertEqual(image.size, (800, 480))
+            self.assertEqual(weather.mode, "graphic")       # pure inks, so no dots
+        sun = {"sunrise": "07:44 AM", "sunset": "03:28 PM"}
+        light = lambda hour: daylight(datetime.datetime(2026, 12, 26, hour), sun, 1)[0]
+        self.assertEqual([light(h) for h in (3, 8, 12, 14, 20)], ["night", "dusk", "day", "dusk", "night"])
 
     def test_apod_skips_videos_and_survives_an_outage(self):
         apod = self.plugins["apod"]
