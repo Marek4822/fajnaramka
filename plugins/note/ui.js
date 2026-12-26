@@ -1,5 +1,5 @@
 // Write the message here. One button saves it and puts it on the display.
-export default async function mount(root, { base, api, el, toast, attempt, poll, plugin, refresh }) {
+export default async function mount(root, { base, api, el, toast, attempt, poll, plugin, refresh, preview }) {
   const words = el("textarea", { rows: 4, placeholder: "Dinner is in the fridge ❤️", ariaLabel: "Message" });
   const button = el("button", { className: "primary", textContent: "Put it on the display" });
   root.append(el("style", { textContent: `
@@ -14,6 +14,12 @@ export default async function mount(root, { base, api, el, toast, attempt, poll,
     words.maxLength = answer.longest;
     if (words.value === saved) words.value = answer.words;      // keeps what you are writing
     saved = answer.words;
+    preview({ words: words.value });
+  };
+  let timer;
+  words.oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => preview({ words: words.value }), 400);
   };
   button.onclick = () => attempt(async () => {
     button.disabled = true;

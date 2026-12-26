@@ -7,6 +7,7 @@ const css = `
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 1rem; margin-top: 1rem; }
 .photo img { width: 100%; aspect-ratio: 5 / 3; object-fit: cover; border-radius: 6px; display: block; background: var(--line); }
 .photo.current img { outline: 3px solid var(--accent); outline-offset: 2px; }
+.photo .look { display: block; width: 100%; padding: 0; border: 0; border-radius: 6px; background: none; }
 .photo p { font-size: .875rem; margin: .4rem 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .photo div { display: flex; gap: .35rem; }
 .photo button { flex: 1 1 auto; font-size: .8125rem; padding: .3rem .2rem; }`;
@@ -56,7 +57,9 @@ export default async function mount(root, tools) {
       const crop = el("button", { textContent: "Crop", ariaLabel: `Crop ${image.name}` });
       crop.onclick = () => attempt(() => edit(image.id, tools));
       return el("div", { className: `photo${image.id === last ? " current" : ""}` },
-        el("img", { src: `${base}/images/${image.id}/thumb`, alt: "", loading: "lazy" }),
+        el("button", { className: "look", title: "Preview", ariaLabel: `Preview ${image.name}`,
+          onclick: () => tools.previewItem(`${tools.plugin.id}/${image.id}`, image.name) },
+          el("img", { src: `${base}/images/${image.id}/thumb`, alt: "", loading: "lazy" })),
         el("p", { textContent: image.name, title: image.name }), el("div", {}, show, crop, remove));
     }));
   }

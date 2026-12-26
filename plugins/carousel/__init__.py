@@ -56,7 +56,6 @@ class Carousel(Plugin):
         if photo is None:
             return None         # just deleted
         self.caption = photo["name"]
-        self.state.update(last=item)
         with Image.open(self._file(item)) as image:
             if photo.get("crop"):
                 return imaging.crop(image, size, **photo["crop"])
@@ -85,7 +84,8 @@ class Carousel(Plugin):
 
     def routes(self, blueprint):
         def listing():
-            return jsonify(images=self.images, last=self.state.get("last"), size=self.engine.canvas_size)
+            showing = (self.engine.state.get("item") or "").partition("#")[0]
+            return jsonify(images=self.images, last=showing.partition(f"{self.id}/")[2], size=self.engine.canvas_size)
 
         @blueprint.get("/images")
         def index():

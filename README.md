@@ -77,6 +77,7 @@ Restart the app, then turn the plugin on under Plugins. The settings form is mad
 | `PluginError` | Raise it to show a message to the user as it is. |
 | `settings` | `select`, `toggle`, `slider`, `hours`, `text` from `eink/fields.py`. Read them with `self.options`. |
 | `items()`, `render_item(item, size)` | For several things in one plugin, each with its own place in the carousel. See `plugins/carousel`. |
+| `preview(size, values)` | The preview on the plugin's page. Only needed to show unsaved input, see `plugins/note`. |
 | `self.redraw(item)` | Renders again if it is on the display, for example after a change on the website. |
 | `next_refresh(rendered)` | When to render again, if the plugin knows better than the user's setting. See `plugins/clock`. |
 | `self.dither(photo)` | Puts a photo inside a `"graphic"` plugin. |

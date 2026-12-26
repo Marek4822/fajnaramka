@@ -240,6 +240,59 @@ async function showTiming(form) {
   buildForm(form, timing, values, (key, value) => saveSettings({ [key]: value }));
 }
 
+// --- previews: how something would look, drawn by the frame but not on the display ---
+
+let cardPreview = null;     // the one on the open plugin page
+
+function previewBox(id) {
+  const picture = el("img", { alt: "Preview", hidden: true });
+  const note = el("p", { className: "muted", role: "status" });
+  const node = el("div", { className: "preview-box" }, picture, note);
+  let values = {}, busy = false, again = false, url;
+
+  // One request at a time, and then the newest wish. The Pi is slow.
+  const update = async (next = values) => {
+    values = next;
+    if (busy) { again = true; return; }
+    busy = true;
+    do {
+      again = false;
+      node.classList.add("drawing");
+      note.textContent = picture.hidden ? "Drawing the preview…" : "";
+      try {
+        const response = await fetch(`/api/preview/item.png?${new URLSearchParams({ ...values, id })}`);
+        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "The preview did not work.");
+        const blob = await response.blob();
+        URL.revokeObjectURL(url);
+        picture.src = url = URL.createObjectURL(blob);
+        await picture.decode().catch(() => {});
+        picture.hidden = false;
+        note.textContent = "";
+      } catch (error) {
+        picture.hidden = true;
+        note.textContent = error instanceof TypeError ? "The frame is not answering." : error.message;
+      }
+    } while (again && node.isConnected);
+    node.classList.remove("drawing");
+    busy = false;
+  };
+  return { id, node, update, close: () => URL.revokeObjectURL(url) };
+}
+
+function previewItem(id, name) {
+  const box = previewBox(id);
+  const show = el("button", { type: "button", className: "primary", textContent: "Show on display",
+    onclick: () => { command("show", id); dialog.close(); } });
+  show.disabled = !status || status.power === "off" || status.asleep;
+  const dialog = el("dialog", { className: "preview-dialog", ariaLabel: `Preview of ${name}` }, el("h2", { textContent: name }), box.node,
+    el("div", { className: "buttons" }, show, el("button", { type: "button", textContent: "Close", onclick: () => dialog.close() })));
+  dialog.onclose = () => { dialog.remove(); box.close(); };
+  dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); };
+  document.body.append(dialog);
+  dialog.showModal();
+  box.update();
+}
+
 // --- carousel -------------------------------------------------------------------
 
 let rows = [];      // the items in the carousel, as the server sent them
@@ -317,6 +370,7 @@ function carouselRow(item, place, times, timeName, rotate) {
   const menu = el("div", { className: "row-menu", hidden: openRow !== item.id },
     el("div", { className: "row-choices" }, el("label", {}, "Time on display", time), el("label", {}, "Repeat after", repeat)),
     el("div", { className: "buttons" },
+      button("Preview", () => previewItem(item.id, item.name)),
       button("Show now", () => { command("show", item.id); toast(`${item.name} is on its way`); }),
       item.edit ? button(item.edit, editItem) : null,
       button("Add again", () => saveRows(rows.toSpliced(place + 1, 0, { id: item.item, time: item.time }))),
@@ -412,7 +466,8 @@ $("#shuffle").onclick = () => {
 
 // --- plugins --------------------------------------------------------------------
 
-const tools = (plugin) => ({ base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll, refresh: () => showPlugins(plugin.id) });
+const tools = (plugin) => ({ base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll, refresh: () => showPlugins(plugin.id),
+  preview: (values) => { if (cardPreview?.id === plugin.id) cardPreview.update(values); }, previewItem });
 const pluginUis = new Map();      // kept, so an upload goes on while you look around
 
 function pluginUi(plugin) {
@@ -463,18 +518,24 @@ function pluginCard(plugin) {
     await showPlugins(plugin.id);
     poll();
   };
+  cardPreview?.close();
+  cardPreview = plugin.has_items ? null : previewBox(plugin.id);
+  const preview = cardPreview;
   const form = el("form", { className: "fields" });
   buildForm(form, plugin.settings, plugin.values, (key, value) => attempt(async () => {
     await api("PUT", `/api/plugins/${plugin.id}/settings`, { [key]: value });
     toast("Saved. Used from the next refresh.");
+    preview?.update();
   }));
   const showNow = () => { command("show", plugin.id); toast(`${plugin.name} is on its way`); };
+  preview?.update();
   return el("section", { className: "card plugin" },
     el("div", { className: "plugin-head" },
       el("img", { src: `/plugins/${plugin.id}/icon.svg`, alt: "", width: 56, height: 56 }),
       el("div", {}, el("h1", { textContent: plugin.name }), el("p", { className: "muted", textContent: plugin.description })), toggle),
     plugin.key_note ? el("p", { className: plugin.key_required ? "problem" : "muted small", textContent: plugin.key_note }) : null,
     plugin.error && plugin.error !== plugin.key_note ? el("p", { className: "problem", textContent: plugin.error }) : null,
+    preview?.node,
     plugin.enabled ? el("div", { className: "buttons" },
       el("button", { textContent: "Show now", onclick: showNow }),
       el("a", { className: "button", href: "#carousel", textContent: "Place in carousel" })) : null,

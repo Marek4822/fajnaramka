@@ -106,6 +106,14 @@ input[type=range] { width: 100%; min-height: 28px; margin: 0; }
 .plugin-head img { flex: none; border-radius: 13px; }
 .plugin-head > div { flex: 1; min-width: 0; }
 .plugin .fields { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.preview-box { display: grid; place-items: center; min-height: 160px; }
+.preview-box > * { grid-area: 1 / 1; }
+.preview-box img { max-width: 100%; max-height: min(480px, 65vh); border-radius: 4px; box-shadow: 0 0 0 1px var(--line), 0 6px 18px -8px #0006; transition: opacity .2s; }
+.preview-box.drawing img { opacity: .5; }
+.preview-box p { text-align: center; padding: 1rem; overflow-wrap: anywhere; }
+.preview-dialog { width: min(860px, calc(100vw - 1.5rem)); max-width: none; border: 0; border-radius: 14px; padding: 1.25rem; background: var(--card); color: var(--ink); }
+.preview-dialog[open] { display: grid; gap: 1rem; }
+.preview-dialog::backdrop { background: #000a; }
 .plugin-ui:empty { display: none; }
 
 #active { list-style: none; margin: 0; padding: 0; }

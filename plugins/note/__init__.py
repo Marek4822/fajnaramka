@@ -32,7 +32,13 @@ class Note(Plugin):
     ]
 
     def render(self, size):
-        words = HEARTS.sub("\u2665", INVISIBLE.sub("", self.state.get("words", ""))).strip()
+        return self._page(self.state.get("words", ""), size)
+
+    def preview(self, size, values):
+        return self._page(values.get("words", self.state.get("words", ""))[:LONGEST], size)     # while typing
+
+    def _page(self, words, size):
+        words = HEARTS.sub("\u2665", INVISIBLE.sub("", words)).strip()
         if not words:
             return None
         self.caption = " ".join(words.split())[:80]

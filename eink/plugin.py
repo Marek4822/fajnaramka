@@ -66,6 +66,11 @@ class Plugin:
         """Like render(), for the item with this id."""
         raise NotImplementedError
 
+    def preview(self, size, values):
+        """The picture for the plugin's page on the website. `values` (texts) is what ui.js
+        gave to preview(), for something that is not saved yet."""
+        return self.render(size)
+
     def next_refresh(self, rendered):
         """When to render again (a timestamp), given when it was last rendered.
 

@@ -90,13 +90,18 @@ def create_app(engine, load_errors, stop_event):
             raise ValueError("Slider values must be numbers")
         return png(engine.preview(fields.clean(PICTURE, tuning)))
 
+    @app.get("/api/preview/item.png")
+    def preview_item():
+        values = request.args.to_dict()
+        return png(engine.preview_item(values.pop("id", ""), values))
+
     # --- plugins ---
 
     def describe(plugin):
         return {"id": plugin.id, "name": plugin.name, "description": plugin.description,
                 "settings": plugin.settings, "values": plugin.options,
                 "enabled": plugin.id in engine.active_plugins, "error": engine.plugin_errors.get(plugin.id),
-                "key_note": plugin.key_note, "key_required": plugin.key_required,
+                "has_items": plugin.items() is not None, "key_note": plugin.key_note, "key_required": plugin.key_required,
                 "ui": (PLUGIN_DIR / plugin.id / "ui.js").exists()}
 
     @app.get("/api/plugins")

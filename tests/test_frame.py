@@ -527,6 +527,28 @@ class FrameTest(unittest.TestCase):
                 box = ImageChops.difference(image, Image.new("RGB", size, "white")).getbbox()
                 self.assertTrue(box and min(box[:2]) > 4 and box[2] < size[0] - 4 and box[3] < size[1] - 4, (words[:9], box))
 
+    def test_preview_leaves_the_display_alone(self):
+        id = self.upload("red", "a")["images"][0]["id"]
+        self.idle(1)
+        before = dict(self.engine.state)
+        look = lambda query, expect=200: self.http.get(f"/api/preview/item.png?{query}")
+        note = self.engine.plugins["note"]
+        note.state.update(words="saved")
+        for query in ("id=clock", "id=moon", "id=clock%232", f"id=carousel/{id}", "id=note", "id=note&words=draft"):
+            response = look(query)
+            self.assertEqual((response.status_code, response.mimetype), (200, "image/png"), query)
+            with Image.open(io.BytesIO(response.data)) as image:
+                self.assertEqual(image.size, (800, 480))
+        self.assertNotEqual(look("id=note").data, look("id=note&words=draft").data)
+        self.assertEqual((note.state["words"], note.caption), ("saved", ""))
+        for query in ("", "id=nope", "id=carousel", "id=carousel/x", "id=note&words="):
+            self.assertEqual(look(query).status_code, 400, query)
+        self.engine.plugins["today"].render = lambda size: 1 / 0
+        self.assertIn("ZeroDivisionError", look("id=today").get_json()["error"])
+        self.assertEqual(self.engine.plugin_errors, {})
+        self.assertEqual(dict(self.engine.state), before)
+        self.idle(1)
+
     def test_taking_out_the_one_on_display_goes_on_from_there(self):
         for name in "abc":
             self.upload({"a": "white", "b": "black", "c": "red"}[name], name)
@@ -549,6 +571,7 @@ class FrameTest(unittest.TestCase):
         state = {k: v for k, v in engine.state.items() if k not in ("item", "last_item")}
         (Path(self.temp.name) / "display" / "state.json").write_text(json.dumps({**state, "plugin": "carousel", "last_plugin": "carousel"}))
         engine.plugins["carousel"]._saved.update(order="newest")
+        engine.plugins["carousel"].state.update(last=photo)     # as older versions did
         self.boot()
         time.sleep(0.4)
         self.assertEqual(self.driver.shown, [])

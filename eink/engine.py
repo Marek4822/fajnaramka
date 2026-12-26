@@ -94,6 +94,8 @@ class Engine:
         self._cond = threading.Condition()
         self._stopping = False
         self._carousel_lock = threading.Lock()
+        self._render_lock = threading.Lock()    # plugins need not expect two renders at once
+        self._preview_lock = threading.Lock()
         self._thread = threading.Thread(target=self._loop, name="display")
 
     # --- settings ---------------------------------------------------------
@@ -321,6 +323,33 @@ class Engine:
         source, mode = self._load_source()
         return None if source is None else self._for_website(imaging.convert(source, mode, tuning), mode)
 
+    def preview_item(self, id, values):
+        """What an item would look like on the display, without touching the display."""
+        plugin, inside = self._plugin(id), item_of(id).partition("/")[2]
+        if plugin is None or (item_of(id) not in self.known_items()):
+            raise ValueError("There is nothing to preview.")
+        # One at a time. Waiting for long would use up the threads of the website.
+        if not self._preview_lock.acquire(timeout=10):
+            raise ValueError("Another preview is still being drawn. Try again in a moment.")
+        try:
+            with self._render_lock:
+                caption = plugin.caption
+                try:
+                    size = self.canvas_size
+                    image = plugin.render_item(inside, size) if inside else plugin.preview(size, values)
+                finally:
+                    plugin.caption = caption
+            if image is None:
+                raise ValueError("There is nothing to show yet.")
+            return self._for_website(imaging.convert(image, plugin.mode, self.tuning()), plugin.mode)
+        except (PluginError, ValueError) as error:
+            raise ValueError(str(error))
+        except Exception as error:
+            log.exception("preview of %s failed", id)
+            raise ValueError(f"{type(error).__name__}: {error}")
+        finally:
+            self._preview_lock.release()
+
     def current_picture(self):
         """What the display shows, or None."""
         try:
@@ -511,12 +540,12 @@ class Engine:
             plugin = self._plugin(id)
             if plugin is None or id not in self.playlist:
                 continue
-            image = self._render(plugin, item_of(id).partition("/")[2])
+            image, caption = self._render(plugin, item_of(id).partition("/")[2])
             if image is None:
                 continue
             self._present(image, plugin.mode)
             now = time.time()
-            changes = dict(item=id, last_item=id, caption=str(plugin.caption or ""), rendered_at=now)
+            changes = dict(item=id, last_item=id, caption=caption, rendered_at=now)
             if not (keep_turn and id == previous):
                 changes["plugin_since"] = now
             self.state.update(changes)
@@ -528,19 +557,21 @@ class Engine:
     def _render(self, plugin, inside):
         size = self.canvas_size
         try:
-            image = plugin.render_item(inside, size) if inside else plugin.render(size)
+            with self._render_lock:
+                image = plugin.render_item(inside, size) if inside else plugin.render(size)
+                caption = str(plugin.caption or "")
             if image is not None and image.size != size:
                 raise ValueError(f"render() returned {image.size}, expected {size}")
             self.plugin_errors.pop(plugin.id, None)
-            return image
+            return image, caption
         except PluginError as error:
             log.warning("plugin %s: %s", plugin.id, error)
             self.plugin_errors[plugin.id] = str(error)
-            return None
+            return None, ""
         except Exception as error:
             log.exception("plugin %s failed", plugin.id)
             self.plugin_errors[plugin.id] = f"{type(error).__name__}: {error}"
-            return None
+            return None, ""
 
     def _present(self, image, mode, force=False):
         picture = imaging.convert(image, mode, self.tuning())
