@@ -286,12 +286,17 @@ class OnlinePluginsTest(unittest.TestCase):
             plugin.save_options({"language": "pl"})
             with mock.patch.object(net, "get_json", side_effect=answers) as asked, \
                     mock.patch.object(net, "download", return_value=file.getvalue()):
-                for look in ("large", "label", "fill"):
+                for look in ("large", "label", "fill", "whole"):
                     plugin.save_options({"look": look})
                     for size in ((800, 480), (480, 800)):
                         image = plugin.render(size)
                         self.assertEqual(image.size, size)
                         self.assertTrue(imaging.is_ready_made(image))
+                        if look == "whole":         # nothing cut off, and as large as possible
+                            box = ImageChops.difference(image.convert("RGB"), Image.new("RGB", size, "white")).getbbox()
+                            scale = min(size[0] / shape[0], size[1] / shape[1])
+                            self.assertAlmostEqual(box[2] - box[0], shape[0] * scale, delta=2)
+                            self.assertAlmostEqual(box[3] - box[1], shape[1] * scale, delta=2)
             self.assertEqual(asked.call_count, 2)
             self.assertTrue(plugin.caption.startswith("Krzyk, "))
         from plugins.art import largest

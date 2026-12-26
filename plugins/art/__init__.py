@@ -34,8 +34,10 @@ class Art(Plugin):
     mode = "graphic"
     settings = [
         select("look", "Show", [
-            ("large", "Large picture with title, edges may be cut a little"), ("label", "Whole picture with title"),
-            ("fill", "Fill the screen, no title")]),
+            ("whole", "Only the picture, all of it"),
+            ("fill", "Only the picture, fills the screen, edges are cut"),
+            ("label", "Whole picture with title"),
+            ("large", "Large picture with title, edges may be cut a little")]),
         select("language", "Language", [("en", "English"), ("pl", "Polski")]),
     ]
 
@@ -61,8 +63,8 @@ class Art(Plugin):
         title, artist, year = (self.state.get(key, "") for key in ("title", "artist", "year"))
         self.caption = f"{title}, {artist}, {year}"
         with Image.open(self.file) as picture:
-            if self.options["look"] == "fill":
-                return self.dither(imaging.fit(picture, size, "fill"))
+            if self.options["look"] in ("whole", "fill"):
+                return self.dither(imaging.fit(picture, size, "white" if self.options["look"] == "whole" else "fill"))
             return self._with_label(picture, size, title, artist, year, language)
 
     def _with_label(self, picture, size, title, artist, year, language):
