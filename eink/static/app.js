@@ -96,7 +96,10 @@ function hoursField(field, values, onChange) {
   const add = el("button", { type: "button", textContent: "Add more hours" });
   let day = null;             // the chosen day, 0 is Monday; null is every day
   const single = () => values[field.days] || {};
-  const hoursOf = (d) => single()[d] ?? values[field.key];
+  const follows = (d) => typeof single()[d] === "number" ? single()[d] : null;     // "same as Monday"
+  const source = (d) => follows(d) === null ? d : source(follows(d));
+  const leadsHere = (d) => d === day || (follows(d) !== null && leadsHere(follows(d)));     // would go in circles
+  const hoursOf = (d) => single()[source(d)] ?? values[field.key];
   let ranges = hoursOf(day);
 
   const store = async (key, value) => {
@@ -111,14 +114,18 @@ function hoursField(field, values, onChange) {
   const choose = (d) => { day = d; ranges = hoursOf(day); draw(); };
   const dayButton = (d, name, short) => el("button", { type: "button", textContent: short, ariaLabel: name, onclick: () => choose(d) });
   const buttons = field.days ? [dayButton(null, "Every day", "Every day"), ...WEEK.map((name, d) => dayButton(d, name, name.slice(0, 3)))] : [];
-  const kind = el("select", { ariaLabel: "Hours of this day" }, ...[["same", "Same as every day"], ["own", "Its own hours"], ["off", "Asleep all day"]]
-    .map(([value, textContent]) => el("option", { value, textContent })));
+  const kind = el("select", { ariaLabel: "Hours of this day" });
+  const kinds = () => [["same", "Same as every day"],
+    ...WEEK.map((name, d) => [String(d), `Same as ${name}`]).filter(([d]) => !leadsHere(+d)),
+    ["own", "Its own hours"], ["off", "Asleep all day"]];
   kind.onchange = () => {
     if (kind.value === "same") {
       const { [day]: _, ...others } = single();
       store(field.days, others);
+    } else if (WEEK[kind.value]) {
+      store(field.days, { ...single(), [day]: +kind.value });
     } else {
-      ranges = kind.value === "off" ? [] : values[field.key];
+      ranges = kind.value === "off" ? [] : ranges.length ? ranges : values[field.key];
       save();
     }
   };
@@ -193,13 +200,16 @@ function hoursField(field, values, onChange) {
     return el("div", { className: "range" }, typed, track, remove);
   }
   function draw() {
-    const own = day === null || day in single();
+    const own = day === null || (day in single() && follows(day) === null);
     list.replaceChildren(...(own ? ranges.map(row) : []));
     add.hidden = !own || !ranges.length || !free();
     kind.hidden = day === null;
-    kind.value = !own ? "same" : ranges.length ? "own" : "off";
+    if (day !== null) {
+      kind.replaceChildren(...kinds().map(([value, textContent]) => el("option", { value, textContent })));
+      kind.value = follows(day) ?? (!own ? "same" : ranges.length ? "own" : "off");
+    }
     summary.hidden = own;
-    summary.textContent = ranges.map((range) => range.map((hour) => time(Math.round(hour * 60))).join(" to ")).join(", ");
+    summary.textContent = ranges.map((range) => range.map((hour) => time(Math.round(hour * 60))).join(" to ")).join(", ") || "Asleep all day";
     buttons.forEach((button, i) => {
       button.ariaPressed = String(day === (i ? i - 1 : null));
       button.classList.toggle("own", i > 0 && i - 1 in single());

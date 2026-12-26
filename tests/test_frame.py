@@ -799,7 +799,11 @@ class FrameTest(unittest.TestCase):
         self.assertEqual(self.engine._working_hours(at(2, 0)), (True, at(8, 0)))
         self.engine.save_settings({"hours_by_day": {}})
         self.assertEqual(self.engine._working_hours(at(2, 0)), (True, None))
-        for bad in ({"7": []}, {"0": [[5, 3]]}, {"0": [5, 7]}, {"0": None}, [], {str(day): [] for day in range(7)}):
+        self.engine.save_settings({"hours": [[6, 22]], "hours_by_day": {"0": [[9, 10]], "1": 0, "3": 1, "4": 2}})
+        for day, start in ((1, 9), (2, 9), (3, 6), (4, 9), (5, 6)):          # same as another day, also in a chain
+            self.assertEqual(self.engine._working_hours(at(day, 0)), (False, at(day, start)))
+        for bad in ({"0": 0}, {"0": 1, "1": 0}, {"0": 7}, {"0": True}, {"0": [], **{str(day): 0 for day in range(1, 7)}},
+                    {"7": []}, {"0": [[5, 3]]}, {"0": [5, 7]}, {"0": None}, [], {str(day): [] for day in range(7)}):
             self.call("PUT", "/api/settings", 400, json={"hours_by_day": bad})
 
     def test_clock_refreshes_just_before_the_full_minutes(self):

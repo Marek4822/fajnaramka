@@ -32,8 +32,19 @@ def hours(key, label, default, help="", only_if=None, days=None):
 
 
 def days(key, label):
-    """Hours of single days, as {"5": [[9, 23]], "6": []}: 0 is Monday, [] is closed. Shown by its hours() setting."""
+    """Hours of single days, as {"5": [[9, 23]], "6": []}: 0 is Monday, [] is closed. {"1": 0} is Tuesday
+    same as Monday. Shown by its hours() setting."""
     return {"type": "days", "key": key, "label": label, "default": {}}
+
+
+def hours_of_day(day, by_day, every_day):
+    """The hours of one day (0-6) from a days() setting and the hours() setting it belongs to."""
+    for _ in range(7):
+        ranges = by_day.get(str(day), every_day)
+        if not isinstance(ranges, int):
+            return ranges
+        day = ranges
+    raise ValueError("These days all wait for each other. Give one of them its own hours.")
 
 
 def text(key, label, default="", help="", max_length=500):
@@ -75,10 +86,10 @@ def _check(field, value):
         if _are_ranges(ranges):
             return _merge(ranges)
     if kind == "days" and isinstance(value, dict) and set(value) <= set("0123456") \
-            and all(_are_ranges(ranges) for ranges in value.values()):
-        if len(value) == 7 and not any(value.values()):
+            and all(_are_ranges(v) or (type(v) is int and 0 <= v <= 6) for v in value.values()):
+        if not any(hours_of_day(day, value, [[0, 24]]) for day in range(7)):
             raise ValueError("At least one day needs working hours. To stop everything, turn the display off.")
-        return {day: _merge(ranges) for day, ranges in sorted(value.items())}
+        return {day: ranges if isinstance(ranges, int) else _merge(ranges) for day, ranges in sorted(value.items())}
     if kind == "text" and isinstance(value, str) and len(value) <= field["max_length"]:
         return value
     raise ValueError(f"{field['label']}: that value is not allowed")

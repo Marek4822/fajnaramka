@@ -368,7 +368,7 @@ class Engine:
     def _working_hours(self, now):
         """(working now?, timestamp of the next switch or None)"""
         settings = self.settings
-        week = [settings["hours_by_day"].get(str(day), settings["hours"]) for day in range(7)]
+        week = [fields.hours_of_day(day, settings["hours_by_day"], settings["hours"]) for day in range(7)]
         if not settings["hours_on"] or all(ranges == [[0, 24]] for ranges in week):
             return True, None
         today = time.localtime(now)
