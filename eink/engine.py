@@ -35,8 +35,8 @@ TIMING = [
                   help="How often the plugin on screen updates. The carousel moves to its next picture."),
 ]
 PICTURE = [
-    fields.select("look", "Look", [("maker", "Bright, like Waveshare's samples"),
-                                   ("vivid", "Vivid"), ("natural", "Natural")]),
+    fields.select("look", "Look", [("clear", "Clear, finest dots"), ("exact", "Exact colours, darker"),
+                                   ("samples", "Waveshare style, coarse dots")]),
     fields.slider("saturation", "Colour", 0, 2, 0.05, 1.25),
     fields.slider("contrast", "Contrast", 0.5, 1.6, 0.05, 1.1),
     fields.slider("brightness", "Brightness", 0.5, 1.6, 0.05, 1.0),
@@ -167,7 +167,7 @@ class Engine:
             "nothing_to_show": self.nothing_to_show,
             "plugin": state.get("plugin"),
             "plugin_name": name,
-            "caption": "Three looks: Bright, Vivid, Natural" if state.get("comparing") else state.get("caption", ""),
+            "caption": "Three looks: Clear, Exact, Waveshare" if state.get("comparing") else state.get("caption", ""),
             "shown_at": state.get("shown_at"),
             "frame": state.get("frame"),
             "size": state.get("size", list(self.canvas_size)),
@@ -181,7 +181,19 @@ class Engine:
     def preview(self, tuning):
         """The current picture as it would look with other slider positions."""
         source, mode = self._load_source()
-        return None if source is None else imaging.seen_from_afar(imaging.convert(source, mode, tuning))
+        return None if source is None else self._for_website(imaging.convert(source, mode, tuning), mode)
+
+    def current_picture(self):
+        """What the display shows, or None."""
+        try:
+            with Image.open(self.data_dir / "display" / "current.png") as image:
+                return self._for_website(image, self.state.get("source_mode"))
+        except OSError:
+            return None
+
+    @staticmethod
+    def _for_website(picture, mode):
+        return imaging.seen_from_afar(picture) if mode == "photo" else picture.convert("RGB")
 
     # --- scheduling ---------------------------------------------------------
 
@@ -360,10 +372,6 @@ class Engine:
                           size=list(picture.size), **changes)
 
     # --- files ----------------------------------------------------------------
-
-    @property
-    def current_png(self):
-        return self.data_dir / "display" / "current.png"
 
     def _save_png(self, name, image):
         buffer = io.BytesIO()

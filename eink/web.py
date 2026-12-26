@@ -4,7 +4,7 @@ import logging
 
 from flask import Blueprint, Flask, jsonify, request, send_file, send_from_directory
 
-from . import fields, system
+from . import fields, refine, system
 from .engine import MOUNTING, PICTURE, TIMING
 from .plugin import PLUGIN_DIR
 
@@ -37,6 +37,14 @@ def create_app(engine, load_errors, stop_event):
             raise ValueError("Expected a JSON object")
         return data
 
+    def png(image, max_age=0):
+        if image is None:
+            return jsonify(error="Nothing has been shown yet"), 404
+        buffer = io.BytesIO()
+        image.save(buffer, "PNG", compress_level=1)
+        buffer.seek(0)
+        return send_file(buffer, mimetype="image/png", max_age=max_age)
+
     @app.get("/")
     def index():
         return app.send_static_file("index.html")
@@ -49,10 +57,8 @@ def create_app(engine, load_errors, stop_event):
 
     @app.get("/api/current.png")
     def current():
-        if not engine.current_png.exists():
-            return jsonify(error="Nothing has been shown yet"), 404
         # The page asks for ?v=<frame>, which changes with every new picture.
-        return send_file(engine.current_png, max_age=86400 if "v" in request.args else 0)
+        return png(engine.current_picture(), max_age=86400 if "v" in request.args else 0)
 
     @app.post("/api/command/<name>")
     def command(name):
@@ -82,13 +88,7 @@ def create_app(engine, load_errors, stop_event):
                       for f in PICTURE if f["key"] in request.args}
         except ValueError:
             raise ValueError("Slider values must be numbers")
-        image = engine.preview(fields.clean(PICTURE, tuning))
-        if image is None:
-            return jsonify(error="Nothing has been shown yet"), 404
-        buffer = io.BytesIO()
-        image.save(buffer, "PNG", compress_level=1)
-        buffer.seek(0)
-        return send_file(buffer, mimetype="image/png")
+        return png(engine.preview(fields.clean(PICTURE, tuning)))
 
     # --- plugins ---
 
@@ -123,6 +123,12 @@ def create_app(engine, load_errors, stop_event):
             return jsonify(error="No such plugin"), 404
         return send_from_directory(PLUGIN_DIR / id, "ui.js", max_age=0)
 
+    @app.get("/plugins/<id>/icon.svg")
+    def plugin_icon(id):
+        if id in engine.plugins and (PLUGIN_DIR / id / "icon.svg").exists():
+            return send_from_directory(PLUGIN_DIR / id, "icon.svg", max_age=0)
+        return app.send_static_file("plugin.svg")
+
     for id, plugin in list(engine.plugins.items()):
         try:
             blueprint = Blueprint(f"plugin_{id}", __name__, url_prefix=f"/api/plugins/{id}")
@@ -137,7 +143,7 @@ def create_app(engine, load_errors, stop_event):
 
     @app.get("/api/system")
     def get_system():
-        return jsonify({**system.info(), "driver": engine.driver.name})
+        return jsonify({**system.info(), "driver": engine.driver.name, "fine_dots": refine.available()})
 
     @app.post("/api/system/<action>")
     def do_system(action):

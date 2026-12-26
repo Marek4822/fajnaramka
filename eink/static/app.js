@@ -213,7 +213,8 @@ async function showPlugins(id) {
     return;
   }
   const tile = (id, name, kind, note) =>
-    el("a", { className: `tile ${kind}`, href: `#plugins/${id}`, textContent: name, ariaLabel: `${name}, ${note}` });
+    el("a", { className: `tile ${kind}`, href: `#plugins/${id}`, ariaLabel: `${name}, ${note}` },
+      el("img", { src: `/plugins/${id}/icon.svg`, alt: "", width: 68, height: 68 }), el("span", { textContent: name }));
   $("#plugin-grid").replaceChildren(
     ...plugins.map((p) => tile(p.id, p.name, `${p.enabled ? "on" : ""} ${p.error ? "failed" : ""}`, p.enabled ? "on" : "off")),
     ...broken.map((b) => tile(b.id, b.id, "failed", "could not be loaded")));
@@ -238,6 +239,7 @@ function pluginCard(plugin, enabled) {
   const showNow = () => { command("show", plugin.id); toast(`${plugin.name} is on its way`); };
   return el("section", { className: "card plugin" },
     el("div", { className: "plugin-head" },
+      el("img", { src: `/plugins/${plugin.id}/icon.svg`, alt: "", width: 56, height: 56 }),
       el("div", {}, el("h1", { textContent: plugin.name }), el("p", { className: "muted", textContent: plugin.description })), toggle),
     plugin.error ? el("p", { className: "problem", textContent: plugin.error }) : null,
     plugin.enabled ? el("div", { className: "buttons" },
@@ -284,6 +286,7 @@ async function showSettings() {
   const rows = {
     "Version": system.version || "not from git",
     "Display driver": system.driver === "mock" ? "Pretend display (no real panel)" : "Waveshare 7.3″ E6",
+    "Dots": system.fine_dots ? "Fine" : "Coarse, because gcc is missing",
     "Machine": system.machine,
     "Temperature": system.temperature && `${system.temperature.toFixed(0)} °C`,
     "Memory used": system.memory_used && `${system.memory_used}%`,

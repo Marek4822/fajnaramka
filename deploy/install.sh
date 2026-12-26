@@ -8,7 +8,7 @@ if [[ "$root" =~ [[:space:]] ]]; then echo "Please use a folder without spaces."
 echo "== System packages"
 sudo apt-get update
 sudo apt-get install -y git python3-venv python3-pip python3-pil python3-flask python3-waitress \
-    python3-spidev python3-gpiozero python3-lgpio fonts-dejavu-core
+    python3-spidev python3-gpiozero python3-lgpio fonts-dejavu-core gcc libc6-dev
 
 echo "== SPI and permissions"
 sudo raspi-config nonint do_spi 0

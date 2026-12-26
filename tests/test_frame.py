@@ -66,12 +66,40 @@ class ImagingTest(unittest.TestCase):
             again = imaging.convert(ready.convert("RGB"), tuning={"look": look, "contrast": 1.3})
             self.assertEqual(again.tobytes(), dots.tobytes())
 
+    def test_refining_makes_dots_less_visible(self):
+        ramp = Image.linear_gradient("L").resize((400, 240))
+        photo = Image.merge("RGB", (ramp, ramp.transpose(Image.Transpose.ROTATE_180), ramp))
+        def grain(refined):
+            with mock.patch.object(imaging, "refine", imaging.refine if refined else lambda rgb, start, *_: start):
+                dots = imaging.convert(photo)
+            seen, smooth = (imaging.seen_from_afar(dots, blur).convert("L") for blur in (1.5, 4))
+            return sum(abs(a - b) for a, b in zip(seen.tobytes(), smooth.tobytes()))
+        self.assertTrue(imaging.available())
+        self.assertLess(grain(True), 0.85 * grain(False))
+
+    def test_works_without_a_compiler(self):
+        from eink import refine
+        with mock.patch.object(refine, "_library", False):
+            self.assertEqual(imaging.convert(Image.new("RGB", (80, 48), "orange")).size, (80, 48))
+
     def test_every_ink_survives_the_gamut_mapping(self):
         for i, real in enumerate(imaging.REAL):
             black, white = imaging.REAL[0], imaging.REAL[1]
             source = tuple(min(max(round(255 * (v - b) / (w - b)), 0), 255) for v, b, w in zip(real, black, white))
-            data = imaging.convert(Image.new("RGB", (100, 100), source), tuning={"look": "natural"}).tobytes()
+            data = imaging.convert(Image.new("RGB", (100, 100), source), tuning={"look": "exact"}).tobytes()
             self.assertGreater(data.count(i) / len(data), 0.85, imaging.INKS[i][0])
+
+
+class HolidaysTest(unittest.TestCase):
+    def test_known_dates(self):
+        from plugins.today.holidays import easter, holidays
+        for known in ("2024-03-31", "2025-04-20", "2026-04-05", "2027-03-28", "2038-04-25"):
+            self.assertEqual(str(easter(int(known[:4]))), known)
+        names = {str(date): name[1] for date, name in holidays(2026).items()}
+        self.assertEqual(names["2026-06-04"], "Boże Ciało")
+        self.assertEqual(names["2026-12-24"], "Wigilia")
+        self.assertEqual(len(names), 14)
+        self.assertEqual(len(holidays(2024)), 13)
 
 
 class WaveshareDriverTest(unittest.TestCase):
@@ -233,8 +261,7 @@ class FrameTest(unittest.TestCase):
         wait_for(lambda: self.driver.shown)
         self.idle(1)
         self.assertEqual(len(self.driver.shown[0]), 192000)
-        with Image.open(self.engine.current_png) as image:
-            self.assertEqual(image.size, (480, 800))
+        self.assertEqual(self.engine.current_picture().size, (480, 800))
 
     def test_crashing_plugin_is_skipped(self):
         self.engine.plugins["today"].render = lambda size: 1 / 0
@@ -262,7 +289,7 @@ class FrameTest(unittest.TestCase):
         self.command("compare")
         self.idle(2)
         self.assertIn("Three looks", self.engine.status()["caption"])
-        self.call("PUT", "/api/settings", json={"look": "maker"})
+        self.call("PUT", "/api/settings", json={"look": "clear"})
         self.idle(3)
         self.assertEqual(self.driver.shown[2], self.driver.shown[0])
         self.assertEqual(self.engine.status()["caption"], "a")
@@ -279,7 +306,7 @@ class FrameTest(unittest.TestCase):
     def test_preview_and_delete(self):
         id = self.upload("red")["images"][0]["id"]
         self.idle(1)
-        response = self.http.get("/api/preview.png?saturation=0.5&look=vivid")
+        response = self.http.get("/api/preview.png?saturation=0.5&look=exact")
         self.assertEqual(response.mimetype, "image/png")
         self.assertEqual(self.http.get(f"/api/plugins/carousel/images/{id}/thumb").status_code, 200)
         self.assertEqual(self.call("DELETE", f"/api/plugins/carousel/images/{id}")["images"], [])

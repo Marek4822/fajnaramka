@@ -65,6 +65,7 @@ Restart the app, then turn the plugin on under Plugins. The settings form is mad
 | `self.state` | Saved values: `self.state.get("x")`, `self.state.update(x=1)`. |
 | `self.data_dir` | A folder for the plugin's files. |
 | `routes(blueprint)` | Extra web addresses under `/api/plugins/<name>/`. |
+| `icon.svg` | The icon on the Plugins page, 64x64. Without it you get a puzzle piece. |
 | `ui.js` | Your own controls on the Plugins page. See `plugins/carousel/ui.js`. |
 
 If a plugin crashes, its error is shown on the Plugins page and the frame moves on.
@@ -75,6 +76,8 @@ If a plugin crashes, its error is shown on the Plugins page and the frame moves 
 - The website has no password. Keep it on your home network.
 - Settings > Picture has three looks. "Compare looks on display" shows them side by side on the panel.
 - An 800x480 PNG or BMP made of only the six pure colours is shown dot for dot.
+- The dots are optimised by `eink/refine.c`, which compiles itself on first use. That needs `gcc`;
+  Settings shows "Dots: Fine" when it works. If not: `sudo apt install gcc libc6-dev`, then restart the app.
 - If colours in the preview differ from the panel, adjust `INKS` in `eink/imaging.py`.
 - Logs on the Pi: `journalctl -u fajnaramka -f`
 - `EINK_PORT`, `EINK_DATA` and `EINK_DRIVER=mock` change the port, data folder and driver.

@@ -3,22 +3,24 @@
 First the user's brightness / contrast / saturation / sharpness are applied, then
 the picture is dithered to the six inks in one of three looks:
 
-  maker    like Waveshare's own samples: pretend the inks are pure colours.
-           Bright, with a lot of white, but colours are not exact.
-  vivid    use the real ink colours (its white is light grey, its green is dark)
-           and first squeeze every colour into the range they can reach.
-  natural  the same, but in (close to) linear light, which is how the eye blends
-           neighbouring dots. The most exact, and the darkest.
+  clear    the default. Uses the real ink colours (the white is light grey, the green
+           is dark), squeezes every colour into the range they can reach, and then
+           lets refine.c rearrange the dots until they are as hard to see as
+           possible. Middle tones are lifted a bit, as the panel has no backlight.
+  exact    the same without the lift. Closest to the original, but darker.
+  samples  like Waveshare's own samples: pretend the inks are pure colours and use
+           ordinary dithering. Bright, but the dots are easy to see.
 
 A picture that is already made of the six pure colours, such as Waveshare's
 sample files, is shown dot for dot.
 
-Every heavy step runs inside Pillow's C code, which is what keeps it fast on a
-Pi Zero 2 W without needing numpy.
+Every heavy step runs in C (Pillow's or ours), which keeps it fast on a Pi Zero 2 W.
 """
 from functools import lru_cache
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+from .refine import available, refine
 
 # (name, code the panel expects, ideal colour, approximate real ink colour).
 # If the preview on the website does not match your panel, tune the last column.
@@ -34,8 +36,9 @@ IDEAL = [ink[2] for ink in INKS]
 REAL = [ink[3] for ink in INKS]
 
 # Neutral values for the tuning sliders.
-LOOKS = ("maker", "vivid", "natural")
-NEUTRAL = {"look": "maker", "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0}
+LOOKS = ("clear", "exact", "samples")
+LIFT = 0.85      # gamma of the "clear" look; lower is brighter
+NEUTRAL = {"look": "clear", "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0}
 
 LUT_SIZE = 17
 # Exponent of the space we dither in. 1.0 = as stored in the file (too bright),
@@ -180,8 +183,9 @@ def _indexed(size, data):
 # --- public API -------------------------------------------------------------
 
 def warm_up():
-    """Build the lookup table ahead of time (takes a second or two on a Pi)."""
+    """Build the lookup table ahead of time and compile refine.c (takes some seconds on a Pi)."""
     _gamut_lut()
+    available()
 
 
 def is_ready_made(image):
@@ -220,14 +224,15 @@ def convert(image, mode="photo", tuning=None):
     if t["sharpness"]:
         image = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=int(t["sharpness"] * 100), threshold=2))
 
-    if t["look"] == "maker":
+    if t["look"] == "samples":
         return _quantize(image, IDEAL, Image.Dither.FLOYDSTEINBERG)
-    image = image.filter(_gamut_lut())
-    if t["look"] == "vivid":
-        return _quantize(image, REAL, Image.Dither.FLOYDSTEINBERG)
-    image = image.point([round(_to_dither_space(v)) for v in range(256)] * 3)
+    if t["look"] == "clear":
+        image = image.point([round(255 * (v / 255) ** LIFT) for v in range(256)] * 3)
+    target = image.filter(_gamut_lut())
+    image = target.point([round(_to_dither_space(v)) for v in range(256)] * 3)
     inks = [tuple(_to_dither_space(v) for v in colour) for colour in REAL]
-    return _quantize(image, inks, Image.Dither.FLOYDSTEINBERG)
+    first = _quantize(image, inks, Image.Dither.FLOYDSTEINBERG)
+    return _indexed(first.size, refine(target.tobytes(), first.tobytes(), first.size, REAL))
 
 
 _HIGH = bytes((INKS[i][1] if i < len(INKS) else 0) << 4 for i in range(256))
@@ -242,13 +247,14 @@ def pack(indexed):
     return joined.to_bytes(len(high), "big")
 
 
-def seen_from_afar(indexed):
-    """Half-size version with the dots blended the way the eye blends them.
+def seen_from_afar(indexed, blur=1.0):
+    """The picture with its dots blended in linear light, the way the eye does it.
 
-    Letting the browser shrink a dithered image gives false stripes and colours.
+    For the website: a browser that shrinks the raw dots shows false grain.
     """
     linear = indexed.convert("RGB").point([round(_to_dither_space(v)) for v in range(256)] * 3)
-    return linear.reduce(2).point([round(255 * (v / 255) ** (1 / DITHER_GAMMA)) for v in range(256)] * 3)
+    linear = linear.filter(ImageFilter.GaussianBlur(blur))
+    return linear.point([round(255 * (v / 255) ** (1 / DITHER_GAMMA)) for v in range(256)] * 3)
 
 
 def fit(image, size, how="fill"):
