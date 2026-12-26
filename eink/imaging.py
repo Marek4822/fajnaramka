@@ -1,0 +1,250 @@
+"""Turns any picture into something that looks good on a Spectra 6 panel.
+
+The panel has six inks, and none of them is a "pure" colour: its white is light
+grey, its green is dark. Waveshare's sample code pretends the inks are pure, so
+photos come out washed out and with wrong colours. Here we instead:
+
+  1. apply the user's brightness / contrast / saturation / sharpness,
+  2. squeeze every colour into the range the inks can really reach,
+  3. dither against the *real* ink colours, in (close to) linear light, because
+     that is how the eye blends neighbouring dots.
+
+Every heavy step runs inside Pillow's C code, which is what keeps it fast on a
+Pi Zero 2 W without needing numpy.
+"""
+from functools import lru_cache
+
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+# (name, code the panel expects, ideal colour, approximate real ink colour).
+# If the preview on the website does not match your panel, tune the last column.
+INKS = (
+    ("black", 0x0, (0, 0, 0), (25, 30, 33)),
+    ("white", 0x1, (255, 255, 255), (232, 232, 232)),
+    ("yellow", 0x2, (255, 255, 0), (239, 222, 68)),
+    ("red", 0x3, (255, 0, 0), (178, 19, 24)),
+    ("blue", 0x5, (0, 0, 255), (33, 87, 186)),
+    ("green", 0x6, (0, 255, 0), (18, 95, 32)),
+)
+IDEAL = [ink[2] for ink in INKS]
+REAL = [ink[3] for ink in INKS]
+
+# Neutral values for the tuning sliders.
+NEUTRAL = {"brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0}
+
+LUT_SIZE = 17
+# Exponent of the space we dither in. 1.0 = as stored in the file (too bright),
+# 2.2 = fully linear (8 bits are too coarse for shadows). 1.8 is close to linear.
+DITHER_GAMMA = 1.8
+
+
+def _to_dither_space(value):
+    return 255 * (min(max(value, 0), 255) / 255) ** DITHER_GAMMA
+
+
+# --- gamut mapping ----------------------------------------------------------
+# The six inks span a polyhedron in colour space. Colours outside of it cannot be
+# mixed; left alone, the dither piles up error and smears. We move each one to the
+# closest reachable colour, measured so that lightness matters more than hue.
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _mix(origin, *terms):
+    x, y, z = origin
+    for vec, amount in terms:
+        x, y, z = x + vec[0] * amount, y + vec[1] * amount, z + vec[2] * amount
+    return (x, y, z)
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+LIGHTNESS_WEIGHT = 1.5
+
+
+def _to_opponent(rgb):
+    r, g, b = rgb
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    return (y * LIGHTNESS_WEIGHT, (b - y) * 0.564, (r - y) * 0.713)
+
+
+def _from_opponent(p):
+    y = p[0] / LIGHTNESS_WEIGHT
+    b, r = p[1] / 0.564 + y, p[2] / 0.713 + y
+    return (r, (y - 0.299 * r - 0.114 * b) / 0.587, b)
+
+
+def _hull_faces(points):
+    """Outward-facing triangles of the convex hull, by brute force (6 points)."""
+    faces = []
+    n = len(points)
+    for i in range(n):
+        for j in range(i + 1, n):
+            for k in range(j + 1, n):
+                a, b, c = points[i], points[j], points[k]
+                normal = _cross(_sub(b, a), _sub(c, a))
+                sides = [_dot(normal, _sub(points[m], a)) for m in range(n) if m not in (i, j, k)]
+                if all(s <= 0 for s in sides):
+                    faces.append((a, b, c, normal))
+                elif all(s >= 0 for s in sides):
+                    faces.append((a, c, b, _mix((0, 0, 0), (normal, -1))))
+    return faces
+
+
+def _closest_on_triangle(p, a, b, c):
+    """Ericson, Real-Time Collision Detection, section 5.1.5."""
+    ab, ac, ap = _sub(b, a), _sub(c, a), _sub(p, a)
+    d1, d2 = _dot(ab, ap), _dot(ac, ap)
+    if d1 <= 0 and d2 <= 0:
+        return a
+    bp = _sub(p, b)
+    d3, d4 = _dot(ab, bp), _dot(ac, bp)
+    if d3 >= 0 and d4 <= d3:
+        return b
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0 <= d1 and d3 <= 0:
+        return _mix(a, (ab, d1 / (d1 - d3)))
+    cp = _sub(p, c)
+    d5, d6 = _dot(ab, cp), _dot(ac, cp)
+    if d6 >= 0 and d5 <= d6:
+        return c
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0 <= d2 and d6 <= 0:
+        return _mix(a, (ac, d2 / (d2 - d6)))
+    va = d3 * d6 - d5 * d4
+    if va <= 0 and d4 >= d3 and d5 >= d6:
+        return _mix(b, (_sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))))
+    denom = va + vb + vc
+    return _mix(a, (ab, vb / denom), (ac, vc / denom))
+
+
+@lru_cache(maxsize=1)
+def _gamut_lut():
+    black, white = REAL[0], REAL[1]
+    faces = _hull_faces([_to_opponent(c) for c in REAL])
+    last = LUT_SIZE - 1
+
+    def reachable(r, g, b):
+        # Stretch file black..white onto ink black..white first.
+        rgb = [black[i] + (white[i] - black[i]) * v / last for i, v in enumerate((r, g, b))]
+        p = _to_opponent(rgb)
+        if all(_dot(n, _sub(p, a)) <= 1e-6 for a, _, _, n in faces):
+            return rgb
+        best = min((_closest_on_triangle(p, a, b_, c) for a, b_, c, _ in faces),
+                   key=lambda q: _dot(_sub(p, q), _sub(p, q)))
+        return _from_opponent(best)
+
+    return ImageFilter.Color3DLUT.generate(
+        LUT_SIZE, lambda r, g, b: tuple(min(max(v / 255, 0), 1) for v in
+                                        reachable(r * last, g * last, b * last)))
+
+
+# --- palettes ---------------------------------------------------------------
+
+def _palette_image(colours):
+    flat = [round(v) for colour in colours for v in colour]
+    flat += flat[:3] * (256 - len(colours))   # unused slots repeat black
+    image = Image.new("P", (1, 1))
+    image.putpalette(flat)
+    return image
+
+
+# Slots 6..255 are copies of black, fold them back onto slot 0.
+_FOLD = bytes(i if i < len(INKS) else 0 for i in range(256))
+
+
+def _quantize(rgb, colours, dither):
+    indexed = rgb.quantize(palette=_palette_image(colours), dither=dither)
+    return _indexed(indexed.size, indexed.tobytes().translate(_FOLD))
+
+
+def _indexed(size, data):
+    """An image of ink numbers that *displays* with the real ink colours."""
+    image = Image.frombytes("P", size, data)
+    image.putpalette([v for colour in REAL for v in colour] + list(REAL[0]) * (256 - len(REAL)))
+    return image
+
+
+# --- public API -------------------------------------------------------------
+
+def warm_up():
+    """Build the lookup table ahead of time (takes a second or two on a Pi)."""
+    _gamut_lut()
+
+
+def convert(image, mode="photo", tuning=None):
+    """RGB picture -> "P" image whose pixels are indexes into INKS.
+
+    mode "photo" dithers. mode "graphic" snaps to the nearest pure ink instead,
+    which keeps text and flat shapes perfectly sharp.
+    """
+    image = image.convert("RGB")
+    if mode == "graphic":
+        return _quantize(image, IDEAL, Image.Dither.NONE)
+
+    t = {**NEUTRAL, **(tuning or {})}
+    for enhancer, amount in ((ImageEnhance.Brightness, t["brightness"]),
+                             (ImageEnhance.Contrast, t["contrast"]),
+                             (ImageEnhance.Color, t["saturation"])):
+        if amount != 1:
+            image = enhancer(image).enhance(amount)
+    if t["sharpness"]:
+        image = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=int(t["sharpness"] * 100), threshold=2))
+
+    image = image.filter(_gamut_lut())
+    image = image.point([round(_to_dither_space(v)) for v in range(256)] * 3)
+    inks = [tuple(_to_dither_space(v) for v in colour) for colour in REAL]
+    return _quantize(image, inks, Image.Dither.FLOYDSTEINBERG)
+
+
+_HIGH = bytes((INKS[i][1] if i < len(INKS) else 0) << 4 for i in range(256))
+_LOW = bytes(INKS[i][1] if i < len(INKS) else 0 for i in range(256))
+
+
+def pack(indexed):
+    """Two pixels per byte, the format the panel's memory uses."""
+    data = indexed.tobytes()
+    high, low = data[0::2].translate(_HIGH), data[1::2].translate(_LOW)
+    joined = int.from_bytes(high, "big") | int.from_bytes(low, "big")
+    return joined.to_bytes(len(high), "big")
+
+
+def seen_from_afar(indexed):
+    """Half-size version with the dots blended the way the eye blends them.
+
+    Letting the browser shrink a dithered image gives false stripes and colours.
+    """
+    linear = indexed.convert("RGB").point([round(_to_dither_space(v)) for v in range(256)] * 3)
+    return linear.reduce(2).point([round(255 * (v / 255) ** (1 / DITHER_GAMMA)) for v in range(256)] * 3)
+
+
+def fit(image, size, how="fill"):
+    """Resize to exactly `size`. how: fill (crop), blur or white (letterbox)."""
+    image = image.convert("RGB")
+    if how == "fill":
+        return ImageOps.fit(image, size, Image.Resampling.LANCZOS, centering=(0.5, 0.45))
+    inner = ImageOps.contain(image, size, Image.Resampling.LANCZOS)
+    if how == "blur":
+        small = ImageOps.fit(image, (size[0] // 8, size[1] // 8), Image.Resampling.BILINEAR)
+        small = small.filter(ImageFilter.GaussianBlur(4))
+        canvas = small.resize(size, Image.Resampling.BICUBIC)
+    else:
+        canvas = Image.new("RGB", size, "white")
+    canvas.paste(inner, ((size[0] - inner.width) // 2, (size[1] - inner.height) // 2))
+    return canvas
+
+
+def colour_bars(size):
+    """Test card: one bar per ink, using ideal colours (render as "graphic")."""
+    image = Image.new("RGB", size, "white")
+    for i, colour in enumerate(IDEAL):
+        x0, x1 = size[0] * i // len(IDEAL), size[0] * (i + 1) // len(IDEAL)
+        image.paste(colour, (x0, 0, x1, size[1]))
+    return image

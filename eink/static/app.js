@@ -1,0 +1,302 @@
+const $ = (selector) => document.querySelector(selector);
+
+export function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c != null));
+  return node;
+}
+
+export async function api(method, path, data) {
+  const form = data instanceof FormData;
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: { "X-Frame-App": "1", ...(data && !form ? { "Content-Type": "application/json" } : {}) },
+      body: form ? data : data && JSON.stringify(data),
+    });
+  } catch {
+    throw new Error("The frame is not answering. Is it on, and on the same network?");
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `Something went wrong (${response.status}).`);
+  return result;
+}
+
+let toastTimer;
+export function toast(message) {
+  $("#toast").textContent = message;
+  $("#toast").classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("#toast").classList.remove("on"), 4000);
+}
+
+// Runs an action and shows what went wrong, if anything.
+export async function attempt(action) {
+  try { return await action(); } catch (error) { toast(error.message); }
+}
+
+// --- forms built from the field descriptions in eink/fields.py ---------------
+
+let fieldCount = 0;
+function buildForm(form, fields, values, onChange, onInput = () => {}) {
+  form.onsubmit = (event) => event.preventDefault();
+  form.replaceChildren(...fields.map((field) => {
+    const id = `field-${++fieldCount}`;
+    const value = values[field.key];
+    let input, output, read;
+    if (field.type === "select") {
+      input = el("select", { id }, ...field.options.map((o, i) =>
+        el("option", { value: i, textContent: o.label, selected: o.value === value })));
+      read = () => field.options[input.value].value;
+    } else if (field.type === "toggle") {
+      input = el("input", { id, type: "checkbox", className: "switch", checked: value });
+      read = () => input.checked;
+    } else if (field.type === "slider") {
+      input = el("input", { id, type: "range", min: field.min, max: field.max, step: field.step });
+      input.value = value;
+      output = el("output", { textContent: value });
+      read = () => Number(input.value);
+    } else {
+      input = el("input", { id, type: "text", value, maxLength: field.max_length });
+      read = () => input.value;
+    }
+    input.addEventListener("input", () => {
+      if (output) output.textContent = input.value;
+      onInput(field.key, read());
+    });
+    input.addEventListener("change", () => onChange(field.key, read()));
+    const label = el("label", { htmlFor: id }, field.label, output);
+    const help = field.help ? el("small", { textContent: field.help }) : null;
+    if (field.type !== "toggle") return el("div", { className: "field" }, label, input, help);
+    label.append(input);
+    return el("div", { className: "field" }, label, help);
+  }));
+}
+
+// --- now showing --------------------------------------------------------------
+
+let status = null;
+let clockOffset = 0;      // the Pi's clock minus ours
+
+function duration(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
+  if (h) return `${h} h ${m} min`;
+  if (m) return `${m} min ${String(seconds % 60).padStart(2, "0")} s`;
+  return `${seconds} s`;
+}
+
+function applyStatus(next) {
+  status = next;
+  clockOffset = next.now - Date.now() / 1000;
+  const off = next.power === "off", updating = Boolean(next.busy || next.queued.length);
+
+  const picture = $("#picture");
+  const src = next.frame ? `/api/current.png?v=${next.frame}` : "";
+  if (src && picture.getAttribute("src") !== src) picture.src = src;
+  picture.hidden = !src;
+  $("#empty").hidden = Boolean(src);
+  $("#empty").textContent = updating ? "Drawing the first picture…"
+    : next.nothing_to_show ? "No pictures yet. Add some to the carousel on the Plugins page."
+    : "Nothing on the display yet. Turn on a plugin to begin.";
+  $("#frame").classList.toggle("updating", updating);
+  $("#frame").classList.toggle("portrait", next.size[1] > next.size[0]);
+  $("#frame").style.setProperty("--shape", `${next.size[0]} / ${next.size[1]}`);
+
+  $("#title").textContent = off ? "Display is off" : next.plugin_name || "Nothing to show";
+  $("#caption").textContent = off ? "Turn it on in Settings." : next.caption;
+  const problem = next.error || (next.nothing_to_show && next.frame ? "No plugin has anything new to show." : "");
+  $("#problem").textContent = problem;
+  $("#problem").hidden = !problem;
+
+  $("#pause").textContent = next.paused ? "Resume" : "Pause";
+  $("#pause").disabled = off;
+  document.querySelectorAll("[data-command]").forEach((button) => { button.disabled = off; });
+  $("#power").textContent = off ? "Turn on" : "Turn off";
+  $("#power-text").textContent = off
+    ? "The display is off: blank, asleep, and not changing."
+    : "Turning it off clears the picture and stops all changes until you turn it on again.";
+  tick();
+}
+
+function tick() {
+  if (!status) return;
+  const now = Date.now() / 1000 + clockOffset;
+  const change = status.next_change;
+  let line = "", progress = 0;
+  if (status.busy === "refreshing") line = "Updating the display. This takes about half a minute.";
+  else if (status.busy || status.queued.length) line = "Preparing the next picture…";
+  else if (status.power === "off") line = "";
+  else if (status.paused) line = "Paused. This picture stays until you resume.";
+  else if (change) {
+    const left = change.at - now;
+    const what = change.action === "refresh" ? "Refreshes in" : status.next_plugin === status.plugin_name
+      ? "Next picture in" : `${status.next_plugin} in`;
+    line = left > 0 ? `${what} ${duration(left)}` : "Any moment now…";
+    progress = 1 - left / Math.max(change.at - (status.started || status.shown_at || now), 1);
+  }
+  if ($("#state").textContent !== line) $("#state").textContent = line;
+  document.querySelectorAll("#inks i").forEach((bar, i) => {
+    bar.style.setProperty("--n", i);
+    bar.style.setProperty("--fill", Math.min(Math.max(progress * 6 - i, 0), 1));
+  });
+}
+
+let pollTimer, wasLost = false;
+async function poll() {
+  clearTimeout(pollTimer);
+  if (document.hidden) return;
+  try {
+    applyStatus(await api("GET", "/api/status"));
+    if (wasLost) { wasLost = false; route(); }      // reload the page's data after a restart
+  } catch (error) {
+    wasLost = true;
+    $("#problem").textContent = error.message;
+    $("#problem").hidden = false;
+  }
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, status?.busy || status?.queued.length ? 1500 : 5000);
+}
+
+async function command(name, plugin) {
+  await attempt(async () => applyStatus(await api("POST", `/api/command/${name}`, { plugin })));
+  poll();
+}
+
+async function saveSettings(values) {
+  await attempt(async () => { await api("PUT", "/api/settings", values); toast("Saved"); });
+  poll();
+}
+
+async function showNow() {
+  const { values, timing } = await api("GET", "/api/settings");
+  buildForm($("#timing"), timing, values, (key, value) => saveSettings({ [key]: value }));
+}
+
+// --- plugins --------------------------------------------------------------------
+
+async function showPlugins() {
+  const { plugins, broken } = await api("GET", "/api/plugins");
+  const list = $("#plugin-list");
+  const enabled = plugins.filter((p) => p.enabled).map((p) => p.id);
+  const savePlaylist = (ids) => attempt(() => api("PUT", "/api/playlist", { ids })).then(showPlugins).then(poll);
+
+  const cards = plugins.map((plugin) => {
+    const old = list.querySelector(`[data-id="${plugin.id}"] .plugin-ui`);
+    const place = enabled.indexOf(plugin.id);
+    const move = (step) => {
+      const ids = [...enabled];
+      ids.splice(place, 1);
+      ids.splice(place + step, 0, plugin.id);
+      savePlaylist(ids);
+    };
+    const toggle = el("input", { type: "checkbox", className: "switch", checked: plugin.enabled, ariaLabel: `Use ${plugin.name}` });
+    toggle.onchange = () => savePlaylist(toggle.checked ? [...enabled, plugin.id] : enabled.filter((id) => id !== plugin.id));
+    const form = el("form", { className: "fields" });
+    buildForm(form, plugin.settings, plugin.values, (key, value) =>
+      attempt(async () => { await api("PUT", `/api/plugins/${plugin.id}/settings`, { [key]: value }); toast("Saved. Used from the next refresh."); }));
+
+    const ui = old || el("div", { className: "plugin-ui" });     // keeps a running upload alive
+    if (!old && plugin.ui) {
+      import(`/plugins/${plugin.id}/ui.js`)
+        .then((module) => module.default(ui, { base: `/api/plugins/${plugin.id}`, plugin, api, el, toast, attempt, poll }))
+        .catch((error) => { ui.textContent = `This plugin's page did not load: ${error.message}`; });
+    }
+    const card = el("section", { className: "card plugin" },
+      el("div", { className: "plugin-head" },
+        el("div", {}, el("h2", { textContent: plugin.name }), el("p", { className: "muted", textContent: plugin.description })),
+        plugin.enabled ? el("div", { className: "order" },
+          enabled.length > 1 ? el("button", { textContent: "↑", ariaLabel: `Move ${plugin.name} up`, disabled: place === 0, onclick: () => move(-1) }) : null,
+          enabled.length > 1 ? el("button", { textContent: "↓", ariaLabel: `Move ${plugin.name} down`, disabled: place === enabled.length - 1, onclick: () => move(1) }) : null) : null,
+        plugin.enabled ? el("button", { textContent: "Show now", onclick: () => { command("show", plugin.id); toast(`${plugin.name} is on its way`); } }) : null,
+        toggle),
+      plugin.error ? el("p", { className: "problem", textContent: plugin.error }) : null,
+      plugin.settings.length ? form : null,
+      ui);
+    card.dataset.id = plugin.id;
+    return card;
+  });
+  const failed = broken.map((b) => el("section", { className: "card" },
+    el("h2", { textContent: b.id }), el("p", { className: "problem", textContent: `Could not be loaded. ${b.error}` })));
+  list.replaceChildren(...cards, ...failed);
+}
+
+// --- settings ---------------------------------------------------------------------
+
+let tuning = {}, previewTimer, previewUrl;
+
+function updatePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    const response = await fetch(`/api/preview.png?${new URLSearchParams(tuning)}`).catch(() => null);
+    $("#preview").hidden = !response?.ok;
+    if (!response?.ok) return;
+    URL.revokeObjectURL(previewUrl);
+    $("#preview").src = previewUrl = URL.createObjectURL(await response.blob());
+  }, 200);
+}
+
+async function showSettings() {
+  const [settings, system] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/system")]);
+  buildForm($("#mounting"), settings.mounting, settings.values, (key, value) => saveSettings({ [key]: value }));
+
+  const start = (values) => {
+    tuning = Object.fromEntries(settings.picture.map((f) => [f.key, values[f.key]]));
+    const changed = (key, value) => { tuning[key] = value; $("#tuning-save").disabled = false; updatePreview(); };
+    buildForm($("#tuning"), settings.picture, tuning, () => {}, changed);
+    updatePreview();
+  };
+  start(settings.values);
+  $("#tuning-save").disabled = true;
+  $("#tuning-save").onclick = async () => { $("#tuning-save").disabled = true; await saveSettings(tuning); };
+  $("#tuning-reset").onclick = () => {
+    start(Object.fromEntries(settings.picture.map((f) => [f.key, f.default])));
+    $("#tuning-save").disabled = false;
+  };
+
+  const rows = {
+    "Version": system.version || "not from git",
+    "Display driver": system.driver === "mock" ? "Pretend display (no real panel)" : "Waveshare 7.3″ E6",
+    "Machine": system.machine,
+    "Temperature": system.temperature && `${system.temperature.toFixed(0)} °C`,
+    "Memory used": system.memory_used && `${system.memory_used}%`,
+    "Free space": `${(system.disk_free / 1e9).toFixed(1)} GB`,
+    "Running for": duration(system.uptime),
+  };
+  $("#system").replaceChildren(...Object.entries(rows).filter(([, v]) => v).flatMap(([k, v]) =>
+    [el("dt", { textContent: k }), el("dd", { textContent: v })]));
+  document.querySelectorAll("[data-system]").forEach((b) => { b.disabled = !system.can_restart; });
+}
+
+// --- wiring -------------------------------------------------------------------------
+
+const pages = { now: showNow, plugins: showPlugins, settings: showSettings };
+
+function route() {
+  const page = location.hash.slice(1) in pages ? location.hash.slice(1) : "now";
+  document.querySelectorAll("main").forEach((main) => { main.hidden = main.id !== page; });
+  document.querySelectorAll("nav a").forEach((a) =>
+    a.hash === `#${page}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  attempt(pages[page]);
+}
+
+document.querySelectorAll("[data-command]").forEach((button) => {
+  button.onclick = () => command(button.dataset.command);
+});
+$("#pause").onclick = () => attempt(async () => applyStatus(await api("POST", "/api/pause", { paused: !status?.paused })));
+$("#power").onclick = () => command(status?.power === "off" ? "on" : "off");
+document.querySelectorAll("[data-system]").forEach((button) => {
+  button.onclick = () => {
+    if (button.dataset.confirm && !confirm(button.dataset.confirm)) return;
+    attempt(async () => {
+      await api("POST", `/api/system/${button.dataset.system}`, {});
+      toast({ restart: "Restarting. Back in a few seconds.", reboot: "Rebooting. Back in about a minute.", poweroff: "Shutting down." }[button.dataset.system]);
+    });
+  };
+});
+addEventListener("hashchange", () => { scrollTo(0, 0); route(); });
+document.addEventListener("visibilitychange", poll);
+setInterval(tick, 1000);
+route();
+poll();

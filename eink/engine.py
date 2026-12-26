@@ -1,0 +1,358 @@
+"""Decides what is on the display and when it changes.
+
+One worker thread owns the panel. The website only queues commands, so it stays
+responsive while a refresh (20-30 s) is running, and two refreshes never overlap.
+"""
+import hashlib
+import io
+import logging
+import threading
+import time
+from pathlib import Path
+
+from PIL import Image
+
+from . import fields, imaging
+from .panel import HEIGHT, WIDTH, PanelError
+from .store import JsonStore, write_atomic
+
+log = logging.getLogger(__name__)
+
+MINUTE, HOUR = 60, 3600
+RETRY_AFTER = 60            # after an error, or when no plugin had a picture
+FULL_REFRESH_AGE = 24 * HOUR  # redraw even an unchanged picture this often
+TEST_CARD = "_test"
+
+_TIMES = [(3 * MINUTE, "3 minutes"), (5 * MINUTE, "5 minutes"), (10 * MINUTE, "10 minutes"),
+          (15 * MINUTE, "15 minutes"), (30 * MINUTE, "30 minutes"), (HOUR, "1 hour"),
+          (2 * HOUR, "2 hours"), (4 * HOUR, "4 hours"), (8 * HOUR, "8 hours"),
+          (12 * HOUR, "12 hours"), (24 * HOUR, "24 hours")]
+
+TIMING = [
+    fields.select("rotate", "Change plugin every", _TIMES, HOUR,
+                  help="How long one plugin stays before the next one takes over."),
+    fields.select("refresh", "Refresh the plugin every", [(0, "Never")] + _TIMES, 15 * MINUTE,
+                  help="How often the plugin on screen updates. The carousel moves to its next picture."),
+]
+PICTURE = [
+    fields.slider("saturation", "Colour", 0, 2, 0.05, 1.25),
+    fields.slider("contrast", "Contrast", 0.5, 1.6, 0.05, 1.1),
+    fields.slider("brightness", "Brightness", 0.5, 1.6, 0.05, 1.0),
+    fields.slider("sharpness", "Sharpness", 0, 2, 0.1, 0.6),
+]
+MOUNTING = [
+    fields.select("rotation", "Which way is up", [
+        (0, "Landscape"), (90, "Portrait"), (180, "Landscape, upside down"),
+        (270, "Portrait, upside down")]),
+]
+ALL_SETTINGS = TIMING + PICTURE + MOUNTING
+
+COMMANDS = {"next", "refresh", "redraw", "show", "test", "off", "on"}
+
+
+class Engine:
+    def __init__(self, driver, data_dir):
+        self.driver = driver
+        self.data_dir = Path(data_dir)
+        self.config = JsonStore(self.data_dir / "config.json")
+        # What is physically on the panel. Survives restarts, just like e-ink does.
+        self.state = JsonStore(self.data_dir / "display" / "state.json")
+        self.plugins = {}
+        self.busy = None            # None, "rendering" or "refreshing"
+        self.error = None           # last display problem
+        self.plugin_errors = {}     # id -> last render problem
+        self.nothing_to_show = False
+        self._retry_at = 0
+        self._queue = []
+        self._cond = threading.Condition()
+        self._stopping = False
+        self._thread = threading.Thread(target=self._loop, name="display")
+
+    # --- settings ---------------------------------------------------------
+
+    @property
+    def settings(self):
+        return fields.with_defaults(ALL_SETTINGS, self.config.get("settings", {}))
+
+    def save_settings(self, incoming):
+        incoming = fields.clean(ALL_SETTINGS, incoming)
+        before = self.settings
+        self.config.update(settings={**before, **incoming})
+        after = self.settings
+        if self.state.get("power") != "off" and self.state.get("plugin"):
+            if before["rotation"] != after["rotation"]:
+                self.command("refresh")
+            elif any(before[f["key"]] != after[f["key"]] for f in PICTURE):
+                self.command("redraw")
+        self.wake()
+
+    @property
+    def playlist(self):
+        """Enabled plugin ids, in the order they are shown."""
+        saved = self.config.get("playlist")
+        if saved is None:
+            return [id for id, p in self.plugins.items() if p.enabled_by_default]
+        return [id for id in saved if id in self.plugins]
+
+    def set_playlist(self, ids):
+        if not isinstance(ids, list) or any(id not in self.plugins for id in ids) or len(set(ids)) != len(ids):
+            raise ValueError("Unknown plugin in the list")
+        # Keep plugins that failed to load, so they return once they are fixed.
+        missing = [id for id in self.config.get("playlist") or [] if id not in self.plugins]
+        self.config.update(playlist=ids + missing)
+        self.wake()
+
+    @property
+    def canvas_size(self):
+        return (WIDTH, HEIGHT) if self.settings["rotation"] in (0, 180) else (HEIGHT, WIDTH)
+
+    # --- called by the website ---------------------------------------------
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        """Waits for a running refresh: cutting it off leaves a half-drawn panel."""
+        with self._cond:
+            self._stopping = True
+            self._cond.notify_all()
+        self._thread.join()
+
+    def command(self, name, argument=None):
+        if name not in COMMANDS:
+            raise ValueError("Unknown command")
+        is_off = self.state.get("power") == "off"
+        with self._cond:
+            if is_off and name != "on" and ("on", None) not in self._queue:
+                raise ValueError("The display is off. Turn it on first.")
+            if name == "show" and argument not in self.playlist:
+                raise ValueError("Turn this plugin on first.")
+            if (name, argument) not in self._queue:     # impatient clicking is fine
+                self._queue.append((name, argument))
+            self._cond.notify_all()
+
+    def set_paused(self, paused):
+        # Resuming starts a fresh countdown instead of jumping immediately.
+        if not paused and self.state.get("paused"):
+            now = time.time()
+            self.state.update(paused=False, plugin_since=now, rendered_at=now)
+        else:
+            self.state.update(paused=paused)
+        self.wake()
+
+    def wake(self):
+        with self._cond:
+            self._retry_at = 0
+            self._cond.notify_all()
+
+    def status(self):
+        state, settings, due = dict(self.state), self.settings, self._due()
+        with self._cond:
+            queued = [name for name, _ in self._queue]
+        plugin = self.plugins.get(state.get("plugin"))
+        upcoming = self._candidates()
+        name = "Test card" if state.get("plugin") == TEST_CARD else plugin.name if plugin else None
+        return {
+            "power": state.get("power", "on"),
+            "paused": bool(state.get("paused")),
+            "busy": self.busy,
+            "queued": queued,
+            "error": self.error,
+            "nothing_to_show": self.nothing_to_show,
+            "plugin": state.get("plugin"),
+            "plugin_name": name,
+            "caption": state.get("caption", ""),
+            "shown_at": state.get("shown_at"),
+            "frame": state.get("frame"),
+            "size": state.get("size", list(self.canvas_size)),
+            "next_plugin": self.plugins[upcoming[0]].name if upcoming else None,
+            "next_change": due and {"action": due[0], "at": due[1]},
+            "started": state.get("rendered_at"),
+            "timing": {f["key"]: settings[f["key"]] for f in TIMING},
+            "now": time.time(),
+        }
+
+    def preview(self, tuning):
+        """The current picture as it would look with other slider positions."""
+        source, mode = self._load_source()
+        return None if source is None else imaging.seen_from_afar(imaging.convert(source, mode, tuning))
+
+    # --- scheduling ---------------------------------------------------------
+
+    def _due(self):
+        """(command, timestamp) of the next automatic change, or None."""
+        state, playlist = self.state, self.playlist
+        if state.get("power") == "off" or state.get("paused") or not playlist:
+            return None
+        now, settings = time.time(), self.settings
+        current = state.get("plugin")
+        since, rendered = state.get("plugin_since", 0), state.get("rendered_at", 0)
+        if current != TEST_CARD and current not in playlist:
+            due = ("next", 0)
+        elif max(since, rendered) > now + 5:    # clock went backwards (a Pi has no battery clock)
+            due = ("refresh" if current in playlist else "next", 0)
+        else:
+            due = ("next", since + settings["rotate"])
+            if settings["refresh"] and current != TEST_CARD:
+                refresh = ("refresh", rendered + settings["refresh"])
+                if refresh[1] < due[1]:
+                    due = refresh
+        return due[0], max(due[1], self._retry_at)
+
+    def _candidates(self):
+        """Playlist starting after the current plugin and wrapping around to it."""
+        playlist, current = self.playlist, self.state.get("last_plugin")
+        if current in playlist:
+            i = playlist.index(current) + 1
+            return playlist[i:] + playlist[:i]
+        return playlist
+
+    def _loop(self):
+        try:
+            imaging.warm_up()
+            if self.state.get("dirty") and self.state.get("power") != "off":
+                # Power was lost in the middle of a refresh.
+                self._queue.insert(0, ("redraw", None))
+        except Exception:
+            log.exception("start-up problem")
+        while True:
+            with self._cond:
+                if self._stopping:
+                    return
+                if self._queue:
+                    job = self._queue.pop(0)
+                    self.busy = "rendering"
+                else:
+                    due = self._due()
+                    wait = min(due[1] - time.time(), 60) if due else 60
+                    if not due or wait > 0:
+                        self._cond.wait(max(wait, 0.05))
+                        continue
+                    job = (due[0], None)
+                    self.busy = "rendering"
+            try:
+                self._run(*job)
+                self.error = None
+            except PanelError as error:
+                log.error("%s", error)
+                self.error = str(error)
+                self._retry_at = time.time() + RETRY_AFTER
+            except Exception as error:
+                log.exception("command %s failed", job[0])
+                self.error = f"{type(error).__name__}: {error}"
+                self._retry_at = time.time() + RETRY_AFTER
+            finally:
+                self.busy = None
+
+    # --- doing the work (display thread only) --------------------------------
+
+    def _run(self, name, argument):
+        current = self.state.get("plugin")
+        if name == "off":
+            self._turn_off()
+        elif name == "on":
+            if self.state.get("power") == "off":
+                self.state.update(power="on")
+                self._show_first([self.state.get("last_plugin")] + self._candidates())
+        elif name == "show":
+            self._show_first([argument])
+        elif name == "next":
+            self._show_first(self._candidates())
+        elif name == "refresh":
+            self._show_first([current] + self._candidates(), keep_turn=True)
+        elif name == "redraw":
+            source, mode = self._load_source()
+            if source is None or source.size != self.canvas_size:
+                self._run("refresh", None)
+            else:
+                self._present(source, mode, force=True)
+        elif name == "test":
+            self._present(imaging.colour_bars(self.canvas_size), "graphic", force=True)
+            now = time.time()
+            self.state.update(plugin=TEST_CARD, caption="", plugin_since=now, rendered_at=now)
+
+    def _show_first(self, ids, keep_turn=False):
+        """Show the first plugin in `ids` that has a picture."""
+        previous = self.state.get("plugin")
+        for id in dict.fromkeys(ids):
+            plugin = self.plugins.get(id)
+            if plugin is None or id not in self.playlist:
+                continue
+            image = self._render(plugin)
+            if image is None:
+                continue
+            self._present(image, plugin.mode)
+            now = time.time()
+            changes = dict(plugin=id, last_plugin=id, caption=str(plugin.caption or ""), rendered_at=now)
+            if not (keep_turn and id == previous):
+                changes["plugin_since"] = now
+            self.state.update(changes)
+            self.nothing_to_show = False
+            return
+        self.nothing_to_show = True
+        self._retry_at = time.time() + RETRY_AFTER
+
+    def _render(self, plugin):
+        size = self.canvas_size
+        try:
+            image = plugin.render(size)
+            if image is not None and image.size != size:
+                raise ValueError(f"render() returned {image.size}, expected {size}")
+            self.plugin_errors.pop(plugin.id, None)
+            return image
+        except Exception as error:
+            log.exception("plugin %s failed", plugin.id)
+            self.plugin_errors[plugin.id] = f"{type(error).__name__}: {error}"
+            return None
+
+    def _present(self, image, mode, force=False):
+        settings = self.settings
+        rotation = settings["rotation"]
+        picture = imaging.convert(image, mode, {f["key"]: settings[f["key"]] for f in PICTURE})
+        turned = {0: None, 90: Image.Transpose.ROTATE_90, 180: Image.Transpose.ROTATE_180,
+                  270: Image.Transpose.ROTATE_270}[rotation]
+        packed = imaging.pack(picture if turned is None else picture.transpose(turned))
+        digest = hashlib.sha1(packed).hexdigest()[:16]
+
+        fresh = time.time() - self.state.get("shown_at", 0) < FULL_REFRESH_AGE
+        if digest == self.state.get("digest") and fresh and not force and not self.state.get("dirty"):
+            return      # the very same picture is already there; spare the panel
+
+        self._save_png("source.png", image.convert("RGB"))
+        self._to_panel(lambda: self.driver.show(packed), picture, digest=digest, source_mode=mode)
+
+    def _turn_off(self):
+        # Blank first: e-ink keeps its last picture even without power.
+        blank = Image.new("RGB", self.canvas_size, "white")
+        self._to_panel(self.driver.clear, imaging.convert(blank, "graphic"), digest="blank")
+        self.state.update(power="off", plugin=None, caption="")
+
+    def _to_panel(self, draw, picture, **changes):
+        """Draw, and only then record it as what the display shows."""
+        self.state.update(dirty=True)
+        self.busy = "refreshing"
+        started = time.monotonic()
+        draw()
+        log.info("display refreshed in %.1f s", time.monotonic() - started)
+        self._save_png("current.png", picture)
+        now = time.time()
+        self.state.update(dirty=False, shown_at=now, frame=str(int(now * 1000)),
+                          size=list(picture.size), **changes)
+
+    # --- files ----------------------------------------------------------------
+
+    @property
+    def current_png(self):
+        return self.data_dir / "display" / "current.png"
+
+    def _save_png(self, name, image):
+        buffer = io.BytesIO()
+        image.save(buffer, "PNG", compress_level=3)
+        write_atomic(self.data_dir / "display" / name, buffer.getvalue())
+
+    def _load_source(self):
+        try:
+            with Image.open(self.data_dir / "display" / "source.png") as image:
+                return image.convert("RGB"), self.state.get("source_mode", "photo")
+        except (OSError, ValueError):
+            return None, None

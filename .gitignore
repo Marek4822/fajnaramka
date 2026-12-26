@@ -1,0 +1,7 @@
+# Photos and settings live on each device, so pulls never conflict with them.
+/data/
+/.venv/
+__pycache__/
+*.pyc
+# Waveshare's demo pack (63 MB). The two driver files we need are in eink/vendor/.
+/RaspberryPi_JetsonNano/

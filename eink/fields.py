@@ -1,0 +1,67 @@
+"""Describes settings once; the website builds the form and we check the input.
+
+    settings = [
+        select("order", "Order", [("shuffle", "Shuffle"), ("name", "By name")]),
+        toggle("caption", "Show caption", default=True),
+        slider("zoom", "Zoom", 1, 3, 0.1, default=1),
+        text("city", "City", default="Warsaw"),
+    ]
+"""
+
+
+def select(key, label, options, default=None, help=""):
+    options = [{"value": v, "label": l} for v, l in options]
+    return {"type": "select", "key": key, "label": label, "options": options,
+            "default": options[0]["value"] if default is None else default, "help": help}
+
+
+def toggle(key, label, default=False, help=""):
+    return {"type": "toggle", "key": key, "label": label, "default": default, "help": help}
+
+
+def slider(key, label, min, max, step, default, help=""):
+    return {"type": "slider", "key": key, "label": label, "min": min, "max": max, "step": step,
+            "default": default, "help": help}
+
+
+def text(key, label, default="", help="", max_length=500):
+    return {"type": "text", "key": key, "label": label, "default": default, "help": help,
+            "max_length": max_length}
+
+
+def _check(field, value):
+    kind = field["type"]
+    if kind == "select" and value in [o["value"] for o in field["options"]] and not isinstance(value, bool):
+        return value
+    if kind == "toggle" and isinstance(value, bool):
+        return value
+    if kind == "slider" and isinstance(value, (int, float)) and not isinstance(value, bool) \
+            and field["min"] <= value <= field["max"]:
+        return value
+    if kind == "text" and isinstance(value, str) and len(value) <= field["max_length"]:
+        return value
+    raise ValueError(f"{field['label']}: that value is not allowed")
+
+
+def clean(fields, incoming):
+    """Validated copy of `incoming`. Raises ValueError on anything unexpected."""
+    known = {f["key"]: f for f in fields}
+    if not isinstance(incoming, dict):
+        raise ValueError("Settings must be an object")
+    for key in incoming:
+        if key not in known:
+            raise ValueError(f"Unknown setting: {key}")
+    return {key: _check(known[key], value) for key, value in incoming.items()}
+
+
+def with_defaults(fields, saved):
+    """Current values; anything missing or no longer valid falls back to default."""
+    values = {}
+    for field in fields:
+        values[field["key"]] = field["default"]
+        if field["key"] in saved:
+            try:
+                values[field["key"]] = _check(field, saved[field["key"]])
+            except ValueError:
+                pass
+    return values

@@ -1,0 +1,5 @@
+# Libraries for the app and its plugins. Add what your plugin needs here; the Pi
+# installs it by itself after the next git pull.
+flask>=2.2
+waitress>=2.1
+Pillow>=9.4

@@ -1,0 +1,78 @@
+# fajnaramka
+
+A picture frame for the Waveshare 7.3" E6 (Spectra 6) e-paper display and a
+Raspberry Pi Zero 2 W, controlled from a website on your home network.
+
+## Set up the Pi (once)
+
+```bash
+git clone <your repo url> ~/fajnaramka
+cd ~/fajnaramka
+./deploy/install.sh
+```
+
+Then open `http://<name of your pi>.local:8080`. The app starts with the Pi.
+
+## Update the Pi
+
+```bash
+cd ~/fajnaramka && git pull
+```
+
+The running app notices the new commit within a few seconds and restarts itself.
+If `requirements.txt` changed, the new libraries are installed first. Photos and
+settings are in `data/`, which git ignores. Run `install.sh` again only if
+`deploy/install.sh` itself changed.
+
+## Run on a PC
+
+```bash
+pip install -r requirements.txt
+python3 run.py                          # http://localhost:8080, with a pretend display
+python3 -m unittest discover tests
+```
+
+## Add a plugin
+
+Make a folder in `plugins/` (the name may use a-z, 0-9 and _) with an `__init__.py`:
+
+```python
+from PIL import Image, ImageDraw
+from eink.fields import text
+from eink.plugin import Plugin
+
+class Note(Plugin):
+    name = "Note"
+    description = "A few words in big letters."
+    mode = "graphic"
+    settings = [text("words", "What to write", default="Hello")]
+
+    def render(self, size):
+        image = Image.new("RGB", size, "white")
+        ImageDraw.Draw(image).text((size[0] / 2, size[1] / 2), self.options["words"],
+                                   "red", self.font(80, bold=True), anchor="mm")
+        return image
+```
+
+Restart the app, then turn the plugin on under Plugins. The settings form is made for you.
+
+| | |
+|---|---|
+| `mode` | `"photo"` dithers. `"graphic"` uses only the six flat inks, for sharp text. |
+| `render(size)` | Return an image of that size, or `None` if there is nothing to show. |
+| `settings` | `select`, `toggle`, `slider`, `text` from `eink/fields.py`. Read them with `self.options`. |
+| `self.caption` | Text under the picture on the website. |
+| `self.state` | Saved values: `self.state.get("x")`, `self.state.update(x=1)`. |
+| `self.data_dir` | A folder for the plugin's files. |
+| `routes(blueprint)` | Extra web addresses under `/api/plugins/<name>/`. |
+| `ui.js` | Your own controls on the Plugins page. See `plugins/carousel/ui.js`. |
+
+If a plugin crashes, its error is shown on the Plugins page and the frame moves on.
+
+## Good to know
+
+- A full refresh takes about half a minute and flashes. That is how these panels work.
+- The website has no password. Keep it on your home network.
+- If colours in the preview differ from the panel, adjust `INKS` in `eink/imaging.py`.
+- Logs on the Pi: `journalctl -u fajnaramka -f`
+- `EINK_PORT`, `EINK_DATA` and `EINK_DRIVER=mock` change the port, data folder and driver.
