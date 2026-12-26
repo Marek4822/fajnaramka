@@ -66,6 +66,15 @@ class ImagingTest(unittest.TestCase):
             again = imaging.convert(ready.convert("RGB"), tuning={"look": look, "contrast": 1.3})
             self.assertEqual(again.tobytes(), dots.tobytes())
 
+    def test_nearly_white_and_black_get_no_dots(self):
+        for colour, ink in (((244, 240, 232), 1), ((14, 18, 26), 0)):
+            image = Image.new("RGB", (200, 120), colour)
+            dotted = imaging._quantize(image, imaging.IDEAL, Image.Dither.FLOYDSTEINBERG)
+            dotted.putpalette([v for c in imaging.IDEAL for v in c])
+            for source in (image, dotted.convert("RGB")):       # a photo, and a ready-made one
+                self.assertLess(imaging.convert(source).tobytes().count(ink), 24000)
+                self.assertEqual(imaging.convert(source, tuning={"clean": 1}).tobytes(), bytes([ink]) * 24000)
+
     def test_refining_makes_dots_less_visible(self):
         ramp = Image.linear_gradient("L").resize((400, 240))
         photo = Image.merge("RGB", (ramp, ramp.transpose(Image.Transpose.ROTATE_180), ramp))

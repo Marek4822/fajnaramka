@@ -12,13 +12,16 @@ the picture is dithered to the six inks in one of three looks:
            ordinary dithering. Bright, but the dots are easy to see.
 
 A picture that is already made of the six pure colours, such as Waveshare's
-sample files, is shown dot for dot.
+sample files, is shown dot for dot, apart from the cleaning below.
+
+"clean" turns what is nearly white or nearly black into pure white or black. Those
+are inks of their own, so such areas get no coloured dots at all.
 
 Every heavy step runs in C (Pillow's or ours), which keeps it fast on a Pi Zero 2 W.
 """
 from functools import lru_cache
 
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
 
 from .refine import available, refine
 
@@ -38,7 +41,7 @@ REAL = [ink[3] for ink in INKS]
 # Neutral values for the tuning sliders.
 LOOKS = ("clear", "exact", "samples")
 LIFT = 0.85      # gamma of the "clear" look; lower is brighter
-NEUTRAL = {"look": "clear", "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0}
+NEUTRAL = {"look": "clear", "brightness": 1.0, "contrast": 1.0, "saturation": 1.0, "sharpness": 0.0, "clean": 0.0}
 
 LUT_SIZE = 17
 # Exponent of the space we dither in. 1.0 = as stored in the file (too bright),
@@ -194,6 +197,27 @@ def is_ready_made(image):
     return colours is not None and all(colour in IDEAL for _, colour in colours)
 
 
+def clean_extremes(image, near_white, near_black, blur, fade):
+    """Nearly white -> white and nearly black -> black.
+
+    The limits are distances (0-255) for the most different colour channel, judged
+    on a blurred copy. fade: blend in up to twice the limit, or cut off sharply.
+    """
+    red, green, blue = image.filter(ImageFilter.GaussianBlur(blur)).split()
+    lowest = ImageChops.darker(ImageChops.darker(red, green), blue)
+    highest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+
+    def strength(distance, limit):
+        if distance <= limit:
+            return 255
+        return max(0, round(255 * (2 - distance / limit))) if fade and limit else 0
+
+    to_white = lowest.point([strength(255 - v, near_white) for v in range(256)])
+    to_black = highest.point([strength(v, near_black) for v in range(256)])
+    image = Image.composite(Image.new("RGB", image.size, "white"), image, to_white)
+    return Image.composite(Image.new("RGB", image.size, "black"), image, to_black)
+
+
 def compare_looks(image, tuning):
     """The middle of the picture three times, once in every look, left to right."""
     width, height = image.size
@@ -212,10 +236,14 @@ def convert(image, mode="photo", tuning=None):
     which keeps text and flat shapes perfectly sharp.
     """
     image = image.convert("RGB")
-    if mode == "graphic" or is_ready_made(image):
+    t = {**NEUTRAL, **(tuning or {})}
+    if mode == "graphic":
+        return _quantize(image, IDEAL, Image.Dither.NONE)
+    if is_ready_made(image):
+        if t["clean"]:      # wider blur: here a "colour" is the average of many dots
+            image = clean_extremes(image, 50 * t["clean"], 50 * t["clean"], blur=2.5, fade=False)
         return _quantize(image, IDEAL, Image.Dither.NONE)
 
-    t = {**NEUTRAL, **(tuning or {})}
     for enhancer, amount in ((ImageEnhance.Brightness, t["brightness"]),
                              (ImageEnhance.Contrast, t["contrast"]),
                              (ImageEnhance.Color, t["saturation"])):
@@ -224,6 +252,8 @@ def convert(image, mode="photo", tuning=None):
     if t["sharpness"]:
         image = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=int(t["sharpness"] * 100), threshold=2))
 
+    if t["clean"]:
+        image = clean_extremes(image, 25 * t["clean"], 28 * t["clean"], blur=1, fade=True)
     if t["look"] == "samples":
         return _quantize(image, IDEAL, Image.Dither.FLOYDSTEINBERG)
     if t["look"] == "clear":

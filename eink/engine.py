@@ -41,6 +41,8 @@ PICTURE = [
     fields.slider("contrast", "Contrast", 0.5, 1.6, 0.05, 1.1),
     fields.slider("brightness", "Brightness", 0.5, 1.6, 0.05, 1.0),
     fields.slider("sharpness", "Sharpness", 0, 2, 0.1, 0.6),
+    fields.slider("clean", "Clean white and black", 0, 2, 0.25, 1,
+                  help="Removes coloured dots from nearly white and nearly black areas. Too much loses soft detail."),
 ]
 MOUNTING = [
     fields.select("rotation", "Which way is up", [
